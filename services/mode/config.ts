@@ -23,14 +23,18 @@ export const MODEL_REGISTRY: Record<string, ModelDef> = {
       name: 'Banana Pro Edit', 
       type: 'BANANA_EDIT_ASYNC', 
       category: 'IMAGE', 
-      defaultEndpoint: '/api/gemini/nano-banana'
+      defaultBaseUrl: 'https://duomiapi.com',
+      defaultEndpoint: 'https://duomiapi.com/api/gemini/nano-banana',
+      defaultQueryEndpoint: 'https://duomiapi.com/api/gemini/nano-banana/{task_id}'
   },
   'Banana 2': {
       id: 'gemini-3.1-flash-image-preview',
       name: 'Banana 2',
       type: 'BANANA_EDIT_ASYNC',
       category: 'IMAGE',
-      defaultEndpoint: '/api/gemini/nano-banana'
+      defaultBaseUrl: 'https://duomiapi.com',
+      defaultEndpoint: 'https://duomiapi.com/api/gemini/nano-banana',
+      defaultQueryEndpoint: 'https://duomiapi.com/api/gemini/nano-banana/{task_id}'
   },
   'Banana': { id: 'gemini-2.5-flash-image-preview', name: 'Banana', type: 'CHAT', category: 'IMAGE', defaultEndpoint: '/v1/chat/completions' },
   'Flux2': { id: 'flux-kontext-pro', name: 'Flux 2', type: 'IMAGE_GEN', category: 'IMAGE', defaultEndpoint: '/v1/images/generations' },
@@ -52,8 +56,9 @@ export const MODEL_REGISTRY: Record<string, ModelDef> = {
 
   // --- Video Models ---
   'Sora 2': { id: 'sora-2-all', name: 'Sora 2', type: 'VIDEO_GEN_FORM', category: 'VIDEO', defaultEndpoint: '/v1/video/create', defaultQueryEndpoint: '/v1/video/query' },
-  'Veo 3.1 Fast': { id: 'veo_3_1-fast', name: 'Veo 3.1 Fast', type: 'VIDEO_GEN_STD', category: 'VIDEO', defaultEndpoint: '/v1/videos', defaultQueryEndpoint: '/v1/videos/{id}' },
-  'Veo 3.1 Pro': { id: 'veo_3_1', name: 'Veo 3.1 Pro', type: 'VIDEO_GEN_STD', category: 'VIDEO', defaultEndpoint: '/v1/videos', defaultQueryEndpoint: '/v1/videos/{id}' },
+  'Veo 3.1 Fast': { id: 'veo3.1', name: 'Veo 3.1 Fast', type: 'VIDEO_GEN_STD', category: 'VIDEO', defaultEndpoint: '/v1/video/create', defaultQueryEndpoint: '/v1/video/query' },
+  'Veo 3.1 Pro': { id: 'veo3.1-pro', name: 'Veo 3.1 Pro', type: 'VIDEO_GEN_STD', category: 'VIDEO', defaultEndpoint: '/v1/video/create', defaultQueryEndpoint: '/v1/video/query' },
+  'omni-flash': { id: 'omni-flash', name: 'omni-flash', type: 'VIDEO_GEN_STD', category: 'VIDEO', defaultEndpoint: '/v1/video/create', defaultQueryEndpoint: '/v1/video/query' },
   'Hailuo 2.0': { 
       id: 'MiniMax-Hailuo-02', 
       name: 'Hailuo 2.0', 
@@ -104,7 +109,15 @@ export const MODEL_REGISTRY: Record<string, ModelDef> = {
       defaultQueryEndpoint: '/alibailian/api/v1/tasks/{id}'
   },
   
-  'Grok video 3': { id: 'grok-video-3', name: 'Grok Video', type: 'VIDEO_GEN_STD', category: 'VIDEO', defaultEndpoint: '/v1/video/create', defaultQueryEndpoint: '/v1/video/query' },
+  'Grok video 3': {
+      id: 'grok-video-3',
+      name: 'Grok Video',
+      type: 'VIDEO_GEN_STD',
+      category: 'VIDEO',
+      defaultBaseUrl: 'https://www.geeknow.top',
+      defaultEndpoint: '/v1/videos',
+      defaultQueryEndpoint: '/v1/videos/{task_id}'
+  },
   
   'Vidu Q2 Pro': { 
       id: 'q2-pro', 
@@ -170,6 +183,102 @@ export const MODEL_REGISTRY: Record<string, ModelDef> = {
 
 const getStorageKey = (modelName: string) => `API_CONFIG_MODEL_${modelName}`;
 
+const normalizeStoredModelConfig = (modelName: string, parsed: any, def: ModelDef): ModelConfig => {
+    const baseConfig: ModelConfig = {
+        baseUrl: parsed?.baseUrl || def.defaultBaseUrl || EnvConfig.DEFAULT_BASE_URL,
+        key: parsed?.key || '',
+        modelId: parsed?.modelId || def.id,
+        endpoint: parsed?.endpoint || def.defaultEndpoint,
+        queryEndpoint: parsed?.queryEndpoint || def.defaultQueryEndpoint || '',
+        downloadEndpoint: parsed?.downloadEndpoint || def.defaultDownloadEndpoint || ''
+    };
+
+    const isBananaEditModel = modelName === 'Banana Pro Edit' || modelName === 'Banana 2';
+    if (isBananaEditModel) {
+        const normalizedBaseUrl = String(baseConfig.baseUrl || '').trim();
+        const normalizedEndpoint = String(baseConfig.endpoint || '').trim();
+        const normalizedQueryEndpoint = String(baseConfig.queryEndpoint || '').trim();
+        const hasLegacyBaseUrl =
+            !normalizedBaseUrl ||
+            normalizedBaseUrl === EnvConfig.DEFAULT_BASE_URL ||
+            /localhost:3000/i.test(normalizedBaseUrl) ||
+            /api\.openai\.com/i.test(normalizedBaseUrl);
+        const hasLegacyEndpoint =
+            !normalizedEndpoint ||
+            /^\/api\/gemini\/nano-banana(?:-edit)?$/i.test(normalizedEndpoint);
+        const hasLegacyQuery =
+            !normalizedQueryEndpoint ||
+            /^\/api\/gemini\/nano-banana\/\{(?:task_id|id)\}$/i.test(normalizedQueryEndpoint);
+
+        return {
+            ...baseConfig,
+            baseUrl: hasLegacyBaseUrl ? (def.defaultBaseUrl || baseConfig.baseUrl) : baseConfig.baseUrl,
+            endpoint: hasLegacyEndpoint ? def.defaultEndpoint : baseConfig.endpoint,
+            queryEndpoint: hasLegacyQuery ? (def.defaultQueryEndpoint || baseConfig.queryEndpoint) : baseConfig.queryEndpoint,
+        };
+    }
+
+    const isVeoModel = modelName === 'Veo 3.1 Fast' || modelName === 'Veo 3.1 Pro' || modelName === 'omni-flash';
+    if (isVeoModel) {
+        const normalizedBaseUrl = String(baseConfig.baseUrl || '').trim();
+        const normalizedEndpoint = String(baseConfig.endpoint || '').trim();
+        const normalizedQueryEndpoint = String(baseConfig.queryEndpoint || '').trim();
+        const normalizedModelId = String(baseConfig.modelId || '').trim();
+
+        const hasLegacyBaseUrl =
+            !normalizedBaseUrl ||
+            normalizedBaseUrl === EnvConfig.DEFAULT_BASE_URL ||
+            /localhost:3000/i.test(normalizedBaseUrl) ||
+            /api\.openai\.com/i.test(normalizedBaseUrl);
+        const hasLegacyEndpoint =
+            !normalizedEndpoint ||
+            /^\/v1\/videos$/i.test(normalizedEndpoint) ||
+            /^\/v1\/video\/create$/i.test(normalizedEndpoint) === false;
+        const hasLegacyQuery =
+            !normalizedQueryEndpoint ||
+            /^\/v1\/videos\/\{id\}$/i.test(normalizedQueryEndpoint) ||
+            /^\/v1\/videos\/\{task_id\}$/i.test(normalizedQueryEndpoint);
+        const hasLegacyModelId =
+            !normalizedModelId ||
+            /^veo_3_1(?:-fast)?(?:-4K|-components|-components-4K)?$/i.test(normalizedModelId) ||
+            /^veo_3_1-pro(?:-4K|-components|-components-4K)?$/i.test(normalizedModelId);
+
+        return {
+            ...baseConfig,
+            baseUrl: hasLegacyBaseUrl ? (def.defaultBaseUrl || baseConfig.baseUrl) : baseConfig.baseUrl,
+            modelId: hasLegacyModelId ? def.id : baseConfig.modelId,
+            endpoint: hasLegacyEndpoint ? def.defaultEndpoint : baseConfig.endpoint,
+            queryEndpoint: hasLegacyQuery ? (def.defaultQueryEndpoint || baseConfig.queryEndpoint) : baseConfig.queryEndpoint,
+        };
+    }
+
+    if (modelName !== 'Grok video 3') {
+        return baseConfig;
+    }
+
+    const normalizedBaseUrl = String(baseConfig.baseUrl || '').trim();
+    const normalizedEndpoint = String(baseConfig.endpoint || '').trim();
+    const normalizedQueryEndpoint = String(baseConfig.queryEndpoint || '').trim();
+    const normalizedModelId = String(baseConfig.modelId || '').trim();
+
+    const hasLegacyBaseUrl =
+        !normalizedBaseUrl ||
+        normalizedBaseUrl === EnvConfig.DEFAULT_BASE_URL ||
+        /localhost:3000/i.test(normalizedBaseUrl) ||
+        /api\.openai\.com/i.test(normalizedBaseUrl);
+    const hasLegacyEndpoint = /^\/v1\/video(\/create)?$/i.test(normalizedEndpoint);
+    const hasLegacyQuery = !normalizedQueryEndpoint || /^\/v1\/video\/query$/i.test(normalizedQueryEndpoint);
+    const hasLegacyModelId = !normalizedModelId || /^grok-video-3-pro$/i.test(normalizedModelId);
+
+    return {
+        ...baseConfig,
+        baseUrl: hasLegacyBaseUrl ? (def.defaultBaseUrl || baseConfig.baseUrl) : baseConfig.baseUrl,
+        modelId: hasLegacyModelId ? def.id : baseConfig.modelId,
+        endpoint: hasLegacyEndpoint ? def.defaultEndpoint : baseConfig.endpoint,
+        queryEndpoint: hasLegacyQuery ? (def.defaultQueryEndpoint || baseConfig.queryEndpoint) : baseConfig.queryEndpoint,
+    };
+};
+
 export const getModelConfig = (modelName: string): ModelConfig => {
     const def = MODEL_REGISTRY[modelName];
     if (!def) {
@@ -185,14 +294,12 @@ export const getModelConfig = (modelName: string): ModelConfig => {
         const stored = localStorage.getItem(getStorageKey(modelName));
         if (stored) {
             const parsed = JSON.parse(stored);
-            return {
-                baseUrl: parsed.baseUrl || def.defaultBaseUrl || EnvConfig.DEFAULT_BASE_URL,
-                key: parsed.key || '', 
-                modelId: parsed.modelId || def.id,
-                endpoint: parsed.endpoint || def.defaultEndpoint,
-                queryEndpoint: parsed.queryEndpoint || def.defaultQueryEndpoint || '',
-                downloadEndpoint: parsed.downloadEndpoint || def.defaultDownloadEndpoint || ''
-            };
+            const normalized = normalizeStoredModelConfig(modelName, parsed, def);
+            const serializedNormalized = JSON.stringify(normalized);
+            if (serializedNormalized !== stored) {
+                localStorage.setItem(getStorageKey(modelName), serializedNormalized);
+            }
+            return normalized;
         }
     }
 

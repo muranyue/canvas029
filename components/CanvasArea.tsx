@@ -26,7 +26,7 @@ interface CanvasNodeItemProps {
     isDark: boolean;
     isSelecting: boolean;
     updateNodeData: (id: string, updates: Partial<NodeData>) => void;
-    handleGenerate: (id: string) => void;
+    handleGenerate: (id: string, overrides?: Partial<NodeData>) => void;
     handleMaximize: (id: string, setPreviewMedia: any, media?: { url: string; type: 'image' | 'video' }) => void;
     handleDownload: (id: string) => void;
     handleUploadToAssetLibrary: (id: string) => void;
@@ -145,7 +145,7 @@ interface CanvasAreaProps {
     // Node operations
     getInputImages: (nodeId: string) => { src: string; isVideo: boolean }[];
     updateNodeData: (id: string, updates: Partial<NodeData>) => void;
-    handleGenerate: (id: string) => void;
+    handleGenerate: (id: string, overrides?: Partial<NodeData>) => void;
     handleMaximize: (id: string, setPreviewMedia: any) => void;
     handleDownload: (id: string) => void;
     handleUploadToAssetLibrary: (id: string) => void;

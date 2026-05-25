@@ -41,11 +41,7 @@ export const VeoFastHandler = {
         const images = isStartEndMode
             ? (rawImages.length > 1 ? [rawImages[0], rawImages[rawImages.length - 1]] : rawImages.slice(0, 1))
             : rawImages.slice(0, 1);
-        const is4k = String(params.resolution || '').toLowerCase() === '4k';
-        const modelId = isStartEndMode
-            ? (is4k ? 'veo_3_1-fast-components-4K' : 'veo_3_1-fast-components')
-            : (is4k ? 'veo_3_1-fast-4K' : 'veo_3_1-fast');
-        const newCfg = { ...cfg, modelId, endpoint: '/v1/videos', queryEndpoint: '/v1/videos/{id}' };
+        const newCfg = { ...cfg, modelId: cfg.modelId || 'veo3.1', endpoint: '/v1/video/create', queryEndpoint: '/v1/video/query' };
         return await generateVeo3Video(newCfg, prompt, params.aspectRatio, params.duration, images, false, isStartEndMode, true);
     }
 };
@@ -55,12 +51,21 @@ export const VeoProHandler = {
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
         const isStartEndMode = !!params.isStartEndMode;
         const images = (params.inputImages || []).slice(0, 1);
-        const is4k = String(params.resolution || '').toLowerCase() === '4k';
-        const modelId = isStartEndMode
-            ? (is4k ? 'veo_3_1-components-4K' : 'veo_3_1-components')
-            : (is4k ? 'veo_3_1-4K' : 'veo_3_1');
-        const newCfg = { ...cfg, modelId, endpoint: '/v1/videos', queryEndpoint: '/v1/videos/{id}' };
+        const newCfg = { ...cfg, modelId: cfg.modelId || 'veo3.1-pro', endpoint: '/v1/video/create', queryEndpoint: '/v1/video/query' };
         return await generateVeo3Video(newCfg, prompt, params.aspectRatio, params.duration, images, false, isStartEndMode, false);
+    }
+};
+
+export const VeoOmniFlashHandler = {
+    rules: { resolutions: ['720p', '4k'], durations: ['8s'], ratios: ['16:9', '9:16'], maxInputImages: 2 },
+    generate: async (cfg: ModelConfig, prompt: string, params: any) => {
+        const isStartEndMode = !!params.isStartEndMode;
+        const rawImages = params.inputImages || [];
+        const images = isStartEndMode
+            ? (rawImages.length > 1 ? [rawImages[0], rawImages[rawImages.length - 1]] : rawImages.slice(0, 1))
+            : rawImages.slice(0, 1);
+        const newCfg = { ...cfg, modelId: cfg.modelId || 'omni-flash', endpoint: '/v1/video/create', queryEndpoint: '/v1/video/query' };
+        return await generateVeo3Video(newCfg, prompt, params.aspectRatio, params.duration, images, false, isStartEndMode, true);
     }
 };
 
@@ -144,9 +149,9 @@ export const WanHandler = {
 };
 
 export const Grok3Handler = {
-    rules: { resolutions: ['720p'], durations: ['6s'], ratios: ['1:1', '3:2', '2:3'], maxInputImages: 1 },
+    rules: { resolutions: ['720p', '1080p'], durations: ['6s', '10s'], ratios: ['1:1', '3:2', '2:3'], maxInputImages: 8 },
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
-        return await generateGrokVideo(cfg, prompt, params.aspectRatio, params.resolution, params.inputImages);
+        return await generateGrokVideo(cfg, prompt, params.aspectRatio, params.size || params.resolution, params.duration, params.inputImages);
     }
 };
 
@@ -207,6 +212,7 @@ export const VIDEO_HANDLERS: Record<string, any> = {
     'Sora 2': Sora2Handler,
     'Veo 3.1 Fast': VeoFastHandler,
     'Veo 3.1 Pro': VeoProHandler,
+    'omni-flash': VeoOmniFlashHandler,
     'Hailuo 2.0': HailuoHandler,
     'Hailuo 2.3': HailuoHandler,
     

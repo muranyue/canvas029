@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Icons } from '../Icons';
 import { MODEL_REGISTRY, getModelConfig, saveModelConfig, ModelConfig, registerCustomModel } from '../../services/geminiService';
+import { BrandIcon } from '../modelIcons';
 
 interface SettingsModalProps {
     isOpen: boolean;
@@ -47,21 +48,6 @@ const getProvider = (key: string, name: string): string => {
     if (lowerKey.includes('grok') || lowerName.includes('grok')) return 'xAI';
     
     return 'Other';
-};
-
-const PROVIDER_ICONS: Record<string, any> = {
-    'Google Gemini': Icons.Cpu,
-    'ByteDance': Icons.Zap,
-    'Vidu': Icons.Clapperboard,
-    'MiniMax': Icons.Globe,
-    'Kling AI': Icons.Video,
-    'OpenAI': Icons.Sparkles,
-    'Midjourney': Icons.Image,
-    'SiliconFlow': Icons.Layers,
-    'Alibaba Cloud': Icons.Cpu,
-    'xAI': Icons.Cpu,
-    'Other': Icons.Database,
-    'Custom Models': Icons.User
 };
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, isDark }) => {
@@ -428,9 +414,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                     <div className="flex-1 overflow-y-auto py-2 md:py-6 px-4 space-y-1 md:space-y-2 custom-scrollbar">
                         <div className={`px-2 py-2 text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1 md:mb-2`}>Service Providers <span className="ml-1 opacity-50">{providers.length}</span></div>
                         {providers.map(provider => {
-                            const ProviderIcon = PROVIDER_ICONS[provider] || Icons.Database;
                             const isActive = selectedProvider === provider;
                             const isConnected = isProviderConnected(provider);
+                            const providerFallbackIcon =
+                                provider === 'Custom Models' ? Icons.User : provider === 'Other' ? Icons.Database : Icons.Cpu;
                             
                             return (
                                 <button
@@ -439,7 +426,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                     className={`w-full flex items-center justify-between px-3 py-2 md:py-3 rounded-lg text-xs transition-colors duration-200 group ${isActive ? sidebarItemActive : sidebarItemInactive}`}
                                 >
                                     <div className="flex items-center gap-3">
-                                        <ProviderIcon size={14} className={isActive ? 'text-cyan-600 dark:text-cyan-400' : isDark ? 'text-zinc-500' : 'text-gray-400'} />
+                                        <BrandIcon
+                                            label={provider}
+                                            mode="provider"
+                                            size={14}
+                                            fallbackIcon={providerFallbackIcon}
+                                            whiteOnDark={isDark}
+                                            className={isActive ? 'text-cyan-600 dark:text-cyan-400' : isDark ? 'text-zinc-500' : 'text-gray-400'}
+                                        />
                                         <span className="font-medium">{provider}</span>
                                     </div>
                                     {isConnected && (

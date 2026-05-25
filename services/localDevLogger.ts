@@ -7,12 +7,32 @@ const isLocalHost = (): boolean => {
 
 const safeSerialize = (value: unknown): unknown => {
     if (value instanceof Error) {
-        return {
+        const errorLike = value as any;
+        const base = {
             name: value.name,
             message: value.message,
             stack: value.stack,
-            code: (value as any).code,
-            status: (value as any).status,
+            code: errorLike.code,
+            status: errorLike.status,
+        } as Record<string, unknown>;
+
+        const extraKeys = [
+            'url',
+            'method',
+            'responseContentType',
+            'responseTextSnippet',
+            'payload',
+            'details',
+        ];
+
+        for (const key of extraKeys) {
+            if (errorLike[key] !== undefined) {
+                base[key] = safeSerialize(errorLike[key]);
+            }
+        }
+
+        return {
+            ...base,
         };
     }
 

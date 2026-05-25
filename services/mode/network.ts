@@ -1,6 +1,19 @@
 
 import { ModelConfig } from "./types";
 
+const stripJsonPreamble = (text: string): string => {
+    return text
+        .replace(/^\uFEFF/, '')
+        .replace(/^\)\]\}',?\s*/, '')
+        .trim();
+};
+
+const summarizeResponseText = (text: string, limit = 280): string => {
+    return stripJsonPreamble(text)
+        .replace(/\s+/g, ' ')
+        .slice(0, limit);
+};
+
 export const constructUrl = (baseUrl: string, endpointPath: string) => {
     // If endpoint is already an absolute URL, keep it as-is.
     if (/^https?:\/\//i.test(endpointPath)) {
@@ -17,15 +30,16 @@ export const constructUrl = (baseUrl: string, endpointPath: string) => {
     return `${base}/${path}`;
 };
 
-export const fetchThirdParty = async (url: string, method: string, body: any, config: ModelConfig, options: { timeout?: number, retries?: number, isFormData?: boolean } = {}) => {
-  const { timeout = 60000, retries = 0, isFormData = false } = options;
+export const fetchThirdParty = async (url: string, method: string, body: any, config: ModelConfig, options: { timeout?: number, retries?: number, isFormData?: boolean, extraHeaders?: Record<string, string> } = {}) => {
+  const { timeout = 60000, retries = 0, isFormData = false, extraHeaders = {} } = options;
   
   if (!config.key) {
       throw new Error("API Key missing. Please configure it in settings.");
   }
 
   const headers: any = {
-    'Authorization': `Bearer ${config.key}`
+    'Authorization': `Bearer ${config.key}`,
+    ...extraHeaders,
   };
   
   if (!isFormData && method.toUpperCase() !== 'GET') {
@@ -52,6 +66,7 @@ export const fetchThirdParty = async (url: string, method: string, body: any, co
       try {
           const response = await fetch(url, fetchOptions);
           clearTimeout(timeoutId);
+          const responseContentType = response.headers.get('content-type') || '';
 
           if (!response.ok) {
             const errText = await response.text();
@@ -59,7 +74,7 @@ export const fetchThirdParty = async (url: string, method: string, body: any, co
             let errType = '';
             let errCode = '';
             try {
-                const jsonErr = JSON.parse(errText);
+                const jsonErr = JSON.parse(stripJsonPreamble(errText));
                 if (jsonErr.error && jsonErr.error.message) {
                     errMsg = jsonErr.error.message;
                     errType = jsonErr.error.type || jsonErr.error.error_type || '';
@@ -80,6 +95,10 @@ export const fetchThirdParty = async (url: string, method: string, body: any, co
             if (errType) error.name = String(errType);
             if (errCode) error.code = errCode;
             error.status = response.status;
+            error.url = url;
+            error.method = method;
+            error.responseContentType = responseContentType;
+            error.responseTextSnippet = summarizeResponseText(errText);
             if (response.status >= 400 && response.status < 500 && response.status !== 429 && response.status !== 408) {
                 error.isNonRetryable = true;
             }
@@ -88,10 +107,24 @@ export const fetchThirdParty = async (url: string, method: string, body: any, co
 
           const text = await response.text();
           try {
-              if (!text) return {}; 
-              return JSON.parse(text);
+              const normalizedText = stripJsonPreamble(text);
+              if (!normalizedText) return {};
+              return JSON.parse(normalizedText);
           } catch (e) {
-              throw new Error("Received invalid JSON response from server.");
+              const snippet = summarizeResponseText(text);
+              const looksLikeHtml = /^<!doctype html|^<html/i.test(stripJsonPreamble(text));
+              const typeLabel = looksLikeHtml ? 'HTML' : (responseContentType || 'unknown content-type');
+              const error: any = new Error(
+                  snippet
+                      ? `Received invalid JSON response from server (${typeLabel}): ${snippet}`
+                      : `Received invalid JSON response from server (${typeLabel}).`
+              );
+              error.url = url;
+              error.method = method;
+              error.status = response.status;
+              error.responseContentType = responseContentType;
+              error.responseTextSnippet = snippet;
+              throw error;
           }
       } catch (error: any) {
           clearTimeout(timeoutId);

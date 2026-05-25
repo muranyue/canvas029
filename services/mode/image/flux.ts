@@ -10,6 +10,20 @@ const IMGBB_API_KEY = '3fcc8e95dc5395ae49bfedcb59302ca1';
 const IMGBB_EXPIRATION_SECONDS = 3600;
 const GPT_IMAGE_2_POLL_INTERVAL_MS = 3000;
 
+const unwrapPartialResults = <T>(settled: PromiseSettledResult<T>[]): T[] => {
+    return settled
+        .filter((item): item is PromiseFulfilledResult<T> => item.status === 'fulfilled')
+        .map((item) => item.value);
+};
+
+const throwIfNoSettledSuccess = <T>(settled: PromiseSettledResult<T>[], fallbackMessage: string): void => {
+    const firstRejected = settled.find((item): item is PromiseRejectedResult => item.status === 'rejected');
+    if (firstRejected?.reason) {
+        throw firstRejected.reason;
+    }
+    throw new Error(fallbackMessage);
+};
+
 const extractGptImage2Urls = (payload: any): string[] => {
     const urls: string[] = [];
 
@@ -403,8 +417,16 @@ export const generateGptImage2 = async (
         return pollGptImage2Task(taskId, config, size);
     };
 
-    const resultList = await Promise.all(Array.from({ length: normalizedCount }, () => runOne()));
-    return resultList.flat().filter((url) => !!url);
+    const settled = await Promise.allSettled(Array.from({ length: normalizedCount }, () => runOne()));
+    const resultList = unwrapPartialResults(settled);
+    const urls = resultList.flat().filter((url) => !!url);
+
+    if (urls.length > 0) {
+        return urls;
+    }
+
+    throwIfNoSettledSuccess(settled, 'GPT Image 2 did not return any images.');
+    return [];
 };
 
 export const generateStandardImage = async (
@@ -454,8 +476,15 @@ export const generateStandardImage = async (
              return '';
          }).filter((url: string) => !!url)[0]; 
       });
-      const results = await Promise.all(promises);
-      return results.filter(r => !!r);
+      const settled = await Promise.allSettled(promises);
+      const results = unwrapPartialResults(settled).filter(r => !!r);
+
+      if (results.length > 0) {
+         return results;
+      }
+
+      throwIfNoSettledSuccess(settled, 'Image generation did not return any images.');
+      return [];
    }
 
    const payload: any = {

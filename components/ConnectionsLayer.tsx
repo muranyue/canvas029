@@ -79,7 +79,6 @@ export const ConnectionsLayer: React.FC<ConnectionsLayerProps> = ({
     onSelectConnection, onRemoveConnection,
 }) => {
     const [connectionControlPoint, setConnectionControlPoint] = useState<ConnectionControlPoint | null>(null);
-    const hoveredConnectionIdRef = useRef<string | null>(null);
     const pendingControlPointRef = useRef<ConnectionControlPoint | null>(null);
     const animationFrameRef = useRef<number | null>(null);
 
@@ -116,28 +115,26 @@ export const ConnectionsLayer: React.FC<ConnectionsLayerProps> = ({
     }, []);
 
     useEffect(() => {
-        const hoveredId = hoveredConnectionIdRef.current;
-        if (!selectedConnectionId && !hoveredId) {
+        if (!selectedConnectionId) {
             scheduleControlPoint(null);
             return;
         }
-        if (selectedConnectionId && hoveredId !== selectedConnectionId && connectionControlPoint?.connectionId !== selectedConnectionId) {
+        if (connectionControlPoint && connectionControlPoint.connectionId !== selectedConnectionId) {
             scheduleControlPoint(null);
         }
     }, [connectionControlPoint, scheduleControlPoint, selectedConnectionId]);
 
-    const updateConnectionControlPoint = useCallback((connId: string, clientX: number, clientY: number) => {
-        hoveredConnectionIdRef.current = connId;
+    const resolveConnectionControlPoint = useCallback((connId: string, clientX: number, clientY: number): ConnectionControlPoint | null => {
+        const conn = connections.find(item => item.id === connId);
+        if (!conn) return null;
+        const source = nodeById.get(conn.sourceId);
+        const target = nodeById.get(conn.targetId);
+        if (!source || !target) return null;
 
         const worldPointer = {
             x: (clientX - transform.x) / transform.k,
             y: (clientY - transform.y) / transform.k,
         };
-        const conn = connections.find(item => item.id === connId);
-        if (!conn) return;
-        const source = nodeById.get(conn.sourceId);
-        const target = nodeById.get(conn.targetId);
-        if (!source || !target) return;
 
         const sx = source.x + source.width;
         const sy = source.y + source.height / 2;
@@ -153,18 +150,24 @@ export const ConnectionsLayer: React.FC<ConnectionsLayerProps> = ({
             worldPointer
         );
 
-        scheduleControlPoint({ connectionId: connId, x: point.x, y: point.y });
-    }, [connections, nodeById, scheduleControlPoint, transform.k, transform.x, transform.y]);
+        return { connectionId: connId, x: point.x, y: point.y };
+    }, [connections, nodeById, transform.k, transform.x, transform.y]);
 
-    const clearConnectionControlPoint = useCallback((connId: string) => {
-        if (hoveredConnectionIdRef.current === connId) {
-            hoveredConnectionIdRef.current = null;
+    const updateConnectionControlPoint = useCallback((connId: string, clientX: number, clientY: number) => {
+        if (selectedConnectionId !== connId) return;
+        const next = resolveConnectionControlPoint(connId, clientX, clientY);
+        if (!next) return;
+        scheduleControlPoint(next);
+    }, [resolveConnectionControlPoint, scheduleControlPoint, selectedConnectionId]);
+
+    const selectConnectionAtPointer = useCallback((connId: string, clientX: number, clientY: number) => {
+        const next = resolveConnectionControlPoint(connId, clientX, clientY);
+        if (next) {
+            pendingControlPointRef.current = next;
+            setConnectionControlPoint(next);
         }
-        if (selectedConnectionId === connId) {
-            return;
-        }
-        scheduleControlPoint(null);
-    }, [scheduleControlPoint, selectedConnectionId]);
+        onSelectConnection(connId);
+    }, [onSelectConnection, resolveConnectionControlPoint]);
 
     return (
         <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible z-0">
@@ -181,23 +184,46 @@ export const ConnectionsLayer: React.FC<ConnectionsLayerProps> = ({
                     const cp = Math.min(80, Math.max(24, dist / 2));
                     const d = `M ${sx} ${sy} C ${sx + cp} ${sy}, ${tx - cp} ${ty}, ${tx} ${ty}`;
                     const isSelected = selectedConnectionId === conn.id;
-                    const isHoverControlVisible = connectionControlPoint?.connectionId === conn.id;
-                    const showConnectionControl = isSelected || isHoverControlVisible;
-                    const controlPoint = isHoverControlVisible
+                    const isTrackingControl = connectionControlPoint?.connectionId === conn.id;
+                    const showConnectionControl = isSelected;
+                    const controlPoint = isTrackingControl
                         ? connectionControlPoint
                         : { x: (sx + tx) / 2, y: (sy + ty) / 2 };
                     return (
                         <g
                             key={conn.id}
                             className="pointer-events-auto cursor-pointer group"
-                            onClick={(e) => { e.stopPropagation(); onSelectConnection(conn.id); }}
-                            onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); onSelectConnection(conn.id); }}
-                            onMouseMove={(e) => updateConnectionControlPoint(conn.id, e.clientX, e.clientY)}
-                            onMouseEnter={(e) => updateConnectionControlPoint(conn.id, e.clientX, e.clientY)}
-                            onMouseLeave={() => clearConnectionControlPoint(conn.id)}
                         >
-                            <path d={d} stroke={isSelected ? (isDark ? "#ffffff" : "#000000") : (isDark ? "#52525b" : "#a1a1aa")} strokeWidth={2} fill="none" className="transition-colors duration-200 group-hover:stroke-cyan-500" />
-                            <path d={d} stroke="transparent" strokeWidth={20} fill="none" />
+                            <path
+                                d={d}
+                                stroke={isSelected ? (isDark ? "#ffffff" : "#000000") : (isDark ? "#52525b" : "#a1a1aa")}
+                                strokeWidth={2}
+                                fill="none"
+                                pointerEvents="none"
+                                className="transition-colors duration-200 group-hover:stroke-cyan-500"
+                            />
+                            <path
+                                d={d}
+                                stroke="transparent"
+                                strokeWidth={20}
+                                fill="none"
+                                pointerEvents="stroke"
+                                className="pointer-events-auto"
+                                onMouseDown={(e) => {
+                                    e.stopPropagation();
+                                    e.preventDefault();
+                                    selectConnectionAtPointer(conn.id, e.clientX, e.clientY);
+                                }}
+                                onTouchStart={(e) => {
+                                    const touch = e.touches[0];
+                                    if (!touch) return;
+                                    e.stopPropagation();
+                                    e.preventDefault();
+                                    selectConnectionAtPointer(conn.id, touch.clientX, touch.clientY);
+                                }}
+                                onPointerMove={(e) => updateConnectionControlPoint(conn.id, e.clientX, e.clientY)}
+                                onPointerEnter={(e) => updateConnectionControlPoint(conn.id, e.clientX, e.clientY)}
+                            />
                             <foreignObject
                                 x={controlPoint.x - 16}
                                 y={controlPoint.y - 16}
@@ -205,7 +231,17 @@ export const ConnectionsLayer: React.FC<ConnectionsLayerProps> = ({
                                 height={32}
                                 className={`overflow-visible transition-opacity duration-150 ${showConnectionControl ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
                             >
-                                <button className={`w-8 h-8 flex items-center justify-center border rounded-full transition-all shadow-md focus:outline-none ${isDark ? 'bg-[#1A1D21] border-zinc-600 text-zinc-400 hover:text-red-500 hover:border-red-500' : 'bg-white border-gray-300 text-gray-400 hover:text-red-600 hover:border-red-600'}`} onClick={(e) => { e.stopPropagation(); e.preventDefault(); onRemoveConnection(conn.id); }} onTouchEnd={(e) => { e.stopPropagation(); e.preventDefault(); onRemoveConnection(conn.id); }} title="Disconnect">
+                                <button
+                                    className={`w-8 h-8 flex items-center justify-center border rounded-full transition-all shadow-md focus:outline-none ${isDark ? 'bg-[#1A1D21] border-zinc-600 text-zinc-400 hover:text-red-500 hover:border-red-500' : 'bg-white border-gray-300 text-gray-400 hover:text-red-600 hover:border-red-600'}`}
+                                    onMouseDown={(e) => { e.stopPropagation(); }}
+                                    onPointerDown={(e) => { e.stopPropagation(); }}
+                                    onTouchStart={(e) => { e.stopPropagation(); }}
+                                    onPointerMove={(e) => updateConnectionControlPoint(conn.id, e.clientX, e.clientY)}
+                                    onPointerEnter={(e) => updateConnectionControlPoint(conn.id, e.clientX, e.clientY)}
+                                    onClick={(e) => { e.stopPropagation(); e.preventDefault(); onRemoveConnection(conn.id); }}
+                                    onTouchEnd={(e) => { e.stopPropagation(); e.preventDefault(); onRemoveConnection(conn.id); }}
+                                    title="Disconnect"
+                                >
                                     <Icons.Scissors size={17} />
                                 </button>
                             </foreignObject>

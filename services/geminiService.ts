@@ -64,6 +64,7 @@ export const generateVideo = async (
     aspectRatio: string = "16:9", 
     modelName: string = "Sora2", 
     resolution: string = "720p", 
+    size: string = "",
     duration: string = "5s",
     count: number = 1,
     promptOptimize: boolean = false,
@@ -87,7 +88,7 @@ export const generateVideo = async (
     
     try {
         const result = await handler.generate(config, prompt, { 
-            aspectRatio, resolution, duration, inputImages, inputMedia, isStartEndMode, isReferenceMode, count, promptOptimize 
+            aspectRatio, resolution, size, duration, inputImages, inputMedia, isStartEndMode, isReferenceMode, count, promptOptimize 
         });
         return Array.isArray(result) ? result : [result];
     } catch (e) {

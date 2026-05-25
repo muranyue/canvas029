@@ -30,6 +30,7 @@ export interface NodeData {
   // Configs
   aspectRatio?: string;
   resolution?: string;
+  size?: string; // Provider-specific request size (e.g. Grok 720P / 1080P)
   duration?: string; // Video duration (5s, 10s, 15s)
   count?: number;
   model?: string;

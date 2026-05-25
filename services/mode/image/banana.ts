@@ -234,8 +234,12 @@ export const generateBananaEdit = async (
     const uploadedInputImages = hasInput
         ? await Promise.all(inputImages.map(img => uploadToImgbb(img)))
         : [];
-    const endpointSuffix = hasInput ? '-edit' : '';
-    const targetUrl = constructUrl(config.baseUrl, `/api/gemini/nano-banana${endpointSuffix}`);
+    const configuredEndpoint = String(config.endpoint || '/api/gemini/nano-banana').trim() || '/api/gemini/nano-banana';
+    const endpointWithoutQuery = configuredEndpoint.replace(/\?.*$/, '');
+    const endpointBase = endpointWithoutQuery.replace(/-edit$/i, '');
+    const querySuffix = configuredEndpoint.slice(endpointWithoutQuery.length);
+    const requestEndpoint = `${hasInput ? `${endpointBase}-edit` : endpointBase}${querySuffix}`;
+    const targetUrl = constructUrl(config.baseUrl, requestEndpoint);
     
     const payload: any = {
         model: config.modelId,
@@ -297,7 +301,14 @@ export const generateBananaEdit = async (
         throw new Error("No Task ID returned from Banana Pro Edit");
     }
 
-    const queryUrl = constructUrl(config.baseUrl, `/api/gemini/nano-banana/${taskId}`);
+    const configuredQueryEndpoint = String(config.queryEndpoint || '').trim();
+    const fallbackQueryEndpoint = `${endpointBase.replace(/\/$/, '')}/${encodeURIComponent(taskId)}`;
+    const resolvedQueryEndpoint = configuredQueryEndpoint
+        ? configuredQueryEndpoint
+            .replace('{task_id}', encodeURIComponent(taskId))
+            .replace('{id}', encodeURIComponent(taskId))
+        : fallbackQueryEndpoint;
+    const queryUrl = constructUrl(config.baseUrl, resolvedQueryEndpoint);
 
     let attempts = 0;
     while (attempts < 120) {

@@ -182,6 +182,8 @@ export const useNodeOperations = ({
 }: UseNodeOperationsProps) => {
     const generatingNodeIdsRef = useRef<Set<string>>(new Set());
     const selectNodeRafRef = useRef<number | null>(null);
+    const nodesRef = useRef(nodes);
+    nodesRef.current = nodes;
 
     const addNode = useCallback((type: NodeType, x?: number, y?: number, dataOverride?: Partial<NodeData>) => {
         markInteractionActivity();
@@ -232,6 +234,7 @@ export const useNodeOperations = ({
             model: dataOverride?.model || (type === NodeType.TEXT_TO_IMAGE ? 'BananaPro' : 
                    type === NodeType.TEXT_TO_VIDEO ? 'Sora2' : 'IMAGE'),
             resolution: dataOverride?.resolution || (type === NodeType.TEXT_TO_VIDEO ? '720p' : '1k'),
+            size: dataOverride?.size,
             duration: dataOverride?.duration || (type === NodeType.TEXT_TO_VIDEO ? '5s' : undefined),
             count: 1,
             prompt: dataOverride?.prompt || '',
@@ -251,54 +254,57 @@ export const useNodeOperations = ({
     }, [containerRef, markInteractionActivity, screenToWorld, setNodes, setSelectedNodeIds]);
 
     const deleteNode = useCallback((id: string) => {
-        const node = nodes.find(n => n.id === id);
+        const node = nodesRef.current.find(n => n.id === id);
         if (node && (node.imageSrc || node.originalImageSrc || node.videoSrc)) {
             setDeletedNodes(prev => [...prev, node]);
         }
         setNodes(prev => prev.filter(n => n.id !== id));
         setConnections(prev => prev.filter(c => c.sourceId !== id && c.targetId !== id));
-    }, [nodes, setNodes, setConnections, setDeletedNodes]);
+    }, [setNodes, setConnections, setDeletedNodes]);
 
-    const handleGenerate = useCallback(async (nodeId: string) => {
+    const handleGenerate = useCallback(async (nodeId: string, immediateOverrides?: Partial<NodeData>) => {
         if (generatingNodeIdsRef.current.has(nodeId)) return;
 
-        const node = nodes.find(n => n.id === nodeId);
+        const node = nodesRef.current.find(n => n.id === nodeId);
         if (!node) return;
 
+        const effectiveNode: NodeData = { ...node, ...(immediateOverrides || {}) };
+
         generatingNodeIdsRef.current.add(nodeId);
-        updateNodeData(nodeId, { isLoading: true });
+        updateNodeData(nodeId, immediateOverrides ? { ...immediateOverrides, isLoading: true } : { isLoading: true });
         
-        const inputs = getInputImages(node.id);
+        const inputs = getInputImages(effectiveNode.id);
         const inputSrcs = inputs.map(i => i.src);
 
         try {
-            if (node.type === NodeType.CREATIVE_DESC) {
-                const res = await generateCreativeDescription(node.prompt || '', node.model === 'TEXT_TO_VIDEO' ? 'VIDEO' : 'IMAGE');
+            if (effectiveNode.type === NodeType.CREATIVE_DESC) {
+                const res = await generateCreativeDescription(effectiveNode.prompt || '', effectiveNode.model === 'TEXT_TO_VIDEO' ? 'VIDEO' : 'IMAGE');
                 updateNodeData(nodeId, { optimizedPrompt: res, isLoading: false });
             } else {
                 let results: string[] = [];
-                if (node.type === NodeType.TEXT_TO_IMAGE) {
+                if (effectiveNode.type === NodeType.TEXT_TO_IMAGE) {
                     results = await generateImage(
-                        node.prompt || '', node.aspectRatio, node.model, node.resolution, node.count || 1, inputSrcs 
+                        effectiveNode.prompt || '', effectiveNode.aspectRatio, effectiveNode.model, effectiveNode.resolution, effectiveNode.count || 1, inputSrcs 
                     );
-                } else if (node.type === NodeType.TEXT_TO_VIDEO) {
+                } else if (effectiveNode.type === NodeType.TEXT_TO_VIDEO) {
                     results = await generateVideo(
-                        node.prompt || '',
+                        effectiveNode.prompt || '',
                         inputSrcs,
                         inputs,
-                        node.aspectRatio,
-                        node.model,
-                        node.resolution,
-                        node.duration,
-                        node.count || 1,
+                        effectiveNode.aspectRatio,
+                        effectiveNode.model,
+                        effectiveNode.resolution,
+                        effectiveNode.size,
+                        effectiveNode.duration,
+                        effectiveNode.count || 1,
                         false,
-                        node.activeToolbarItem === 'start_end',
-                        node.activeToolbarItem === 'all_reference'
+                        effectiveNode.activeToolbarItem === 'start_end',
+                        effectiveNode.activeToolbarItem === 'all_reference'
                     );
                 }
 
                 if (results.length > 0) {
-                    if (node.type === NodeType.TEXT_TO_IMAGE) {
+                    if (effectiveNode.type === NodeType.TEXT_TO_IMAGE) {
                         const originalResults = results;
                         const displayResults = await Promise.all(
                             originalResults.map((src) => createDisplayImageSrc(src))
@@ -349,12 +355,12 @@ export const useNodeOperations = ({
             reportLocalDevFailure({
                 event: 'generation_failed',
                 nodeId,
-                nodeType: node.type,
-                model: node.model,
-                aspectRatio: node.aspectRatio,
-                resolution: node.resolution,
-                duration: node.duration,
-                activeToolbarItem: node.activeToolbarItem,
+                nodeType: effectiveNode.type,
+                model: effectiveNode.model,
+                aspectRatio: effectiveNode.aspectRatio,
+                resolution: effectiveNode.resolution,
+                duration: effectiveNode.duration,
+                activeToolbarItem: effectiveNode.activeToolbarItem,
                 inputCount: inputSrcs.length,
                 inputKinds: inputs.map(input => (input.isVideo ? 'video' : 'image')),
                 errorMessage,
@@ -367,7 +373,7 @@ export const useNodeOperations = ({
         } finally {
             generatingNodeIdsRef.current.delete(nodeId);
         }
-    }, [nodes, updateNodeData, getInputImages, setNodes]);
+    }, [updateNodeData, getInputImages, setNodes]);
 
     const handleMaximize = useCallback((
         nodeId: string,
@@ -378,15 +384,15 @@ export const useNodeOperations = ({
             setPreviewMedia(media);
             return;
         }
-        const node = nodes.find(n => n.id === nodeId);
+        const node = nodesRef.current.find(n => n.id === nodeId);
         if (!node) return;
         if (node.videoSrc) setPreviewMedia({ url: node.videoSrc, type: 'video' });
         else if (node.originalImageSrc || node.imageSrc) setPreviewMedia({ url: node.originalImageSrc || node.imageSrc || '', type: 'image' });
         else alert("No content to preview.");
-    }, [nodes]);
+    }, []);
 
     const handleDownload = useCallback(async (nodeId: string) => {
-        const node = nodes.find(n => n.id === nodeId);
+        const node = nodesRef.current.find(n => n.id === nodeId);
         if (!node) return;
         const url = node.videoSrc || node.originalImageSrc || node.imageSrc;
         if (!url) { alert("No content to download."); return; }
@@ -414,10 +420,10 @@ export const useNodeOperations = ({
             link.click();
             document.body.removeChild(link);
         }
-    }, [nodes]);
+    }, []);
 
     const handleUploadToAssetLibrary = useCallback(async (nodeId: string) => {
-        const node = nodes.find(n => n.id === nodeId);
+        const node = nodesRef.current.find(n => n.id === nodeId);
         if (!node) return;
         if (node.isUploadingAsset) return;
 
@@ -450,7 +456,7 @@ export const useNodeOperations = ({
         } finally {
             updateNodeData(nodeId, { isUploadingAsset: false });
         }
-    }, [nodes, updateNodeData]);
+    }, [updateNodeData]);
 
     const handleAlign = useCallback((direction: 'UP' | 'DOWN' | 'LEFT' | 'RIGHT') => {
         if (selectedNodeIds.size < 2) return;

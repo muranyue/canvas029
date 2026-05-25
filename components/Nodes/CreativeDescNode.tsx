@@ -11,7 +11,7 @@ const normalizePromptInput = (value: string): string =>
 interface CreativeDescNodeProps {
   data: NodeData;
   updateData: (id: string, updates: Partial<NodeData>) => void;
-  onGenerate: (id: string) => void;
+  onGenerate: (id: string, overrides?: Partial<NodeData>) => void;
   onDelete?: (id: string) => void;
   selected?: boolean;
   showControls?: boolean;

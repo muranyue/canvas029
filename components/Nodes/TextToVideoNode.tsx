@@ -18,6 +18,12 @@ const videoToolbarItems = [
 ];
 
 const SD2_MODEL_SET = new Set(['SD 2.0 Fast', 'SD 2.0 Pro']);
+const GROK_MODEL_SET = new Set(['Grok video 3', 'Grok Video']);
+
+const toGrokVideoSize = (value?: string): string => {
+    const normalized = String(value || '').trim().toLowerCase();
+    return normalized === '1080p' ? '1080P' : '720P';
+};
 
 const extractAssetMentionAtCursor = (prompt: string, cursorIndex?: number | null): { query: string; start: number; end: number } | null => {
     const text = String(prompt || '')
@@ -80,7 +86,7 @@ const getSdAssetPreviewUrl = (asset: Sd2AssetItem): string => {
 interface TextToVideoNodeProps {
   data: NodeData;
   updateData: (id: string, updates: Partial<NodeData>) => void;
-  onGenerate: (id: string) => void;
+  onGenerate: (id: string, overrides?: Partial<NodeData>) => void;
   selected?: boolean;
   showControls?: boolean;
   inputs?: { src: string, isVideo: boolean }[];
@@ -96,6 +102,7 @@ interface TextToVideoNodeProps {
 export interface PromptInputHandle {
     insertText: (text: string) => void;
     getCursorIndex: () => number | null;
+    getValue: () => string;
 }
 
 // ContentEditable prompt input implemented with Selection/Range APIs (no execCommand).
@@ -274,6 +281,7 @@ const ContentEditablePromptInput = React.forwardRef<PromptInputHandle, {
             }
         },
         getCursorIndex,
+        getValue: () => normalizePromptInput(divRef.current ? getPlainText(divRef.current) : draftValueRef.current),
     }), [createChipHtml, getCursorIndex]);
 
     const parseTextToHtml = useCallback((text: string) => {
@@ -573,8 +581,38 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
     const inputRef = useRef<PromptInputHandle>(null);
     const promptDraftRef = useRef(promptDraft);
     const assetMentionCursorRef = useRef<number | null>(null);
+    const latestGenerationConfigRef = useRef<Partial<NodeData>>({
+        prompt: data.prompt,
+        model: data.model,
+        aspectRatio: data.aspectRatio,
+        resolution: data.resolution,
+        size: data.size,
+        duration: data.duration,
+        count: data.count,
+        promptOptimize: data.promptOptimize,
+        activeToolbarItem: data.activeToolbarItem,
+    });
     const isSelectedAndStable = selected && !isSelecting;
     const isSd2Model = SD2_MODEL_SET.has(data.model || 'Sora 2');
+
+    const applyImmediateNodeUpdates = useCallback((updates: Partial<NodeData>) => {
+        const nextModel = String(updates.model ?? latestGenerationConfigRef.current.model ?? data.model ?? '');
+        const shouldTrackGrokSize = GROK_MODEL_SET.has(nextModel);
+        const normalizedUpdates: Partial<NodeData> = { ...updates };
+
+        if (shouldTrackGrokSize) {
+            const nextResolution = String(
+                updates.resolution ??
+                latestGenerationConfigRef.current.resolution ??
+                data.resolution ??
+                '720p'
+            );
+            normalizedUpdates.size = toGrokVideoSize(nextResolution);
+        }
+
+        latestGenerationConfigRef.current = { ...latestGenerationConfigRef.current, ...normalizedUpdates };
+        updateData(data.id, normalizedUpdates);
+    }, [data.id, data.model, data.resolution, updateData]);
 
     const checkConfig = useCallback(() => {
          const mName = data.model || 'Sora 2';
@@ -616,7 +654,7 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
                  groups['Kling'].push(m);
             } else if (m.startsWith('海螺') || lower.includes('hailuo')) {
                  groups['Hailuo'].push(m);
-            } else if (m.startsWith('Veo')) {
+            } else if (m.startsWith('Veo') || m === 'omni-flash') {
                  groups['Veo'].push(m);
             } else if (m.startsWith('Wan') || lower.includes('wan')) {
                  groups['Wan'].push(m);
@@ -663,12 +701,36 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
     }, [isSd2Model]);
 
     const commitPromptToNode = useCallback((nextPrompt?: string) => {
-        const normalizedValue = normalizePromptInput(nextPrompt ?? promptDraftRef.current);
+        const normalizedValue = normalizePromptInput(nextPrompt ?? inputRef.current?.getValue() ?? promptDraftRef.current);
         promptDraftRef.current = normalizedValue;
         setPromptDraft(prev => (prev === normalizedValue ? prev : normalizedValue));
+        latestGenerationConfigRef.current = { ...latestGenerationConfigRef.current, prompt: normalizedValue };
         updateData(data.id, { prompt: normalizedValue });
         return normalizedValue;
     }, [data.id, updateData]);
+
+    useEffect(() => {
+        latestGenerationConfigRef.current = {
+            ...latestGenerationConfigRef.current,
+            prompt: data.prompt,
+            model: data.model,
+            aspectRatio: data.aspectRatio,
+            resolution: data.resolution,
+            size: data.size,
+            duration: data.duration,
+            count: data.count,
+            promptOptimize: data.promptOptimize,
+            activeToolbarItem: data.activeToolbarItem,
+        };
+    }, [data.prompt, data.model, data.aspectRatio, data.resolution, data.size, data.duration, data.count, data.promptOptimize, data.activeToolbarItem]);
+
+    useEffect(() => {
+        if (!GROK_MODEL_SET.has(String(data.model || ''))) return;
+        const expectedSize = toGrokVideoSize(data.resolution);
+        if (data.size === expectedSize) return;
+        latestGenerationConfigRef.current = { ...latestGenerationConfigRef.current, size: expectedSize };
+        updateData(data.id, { size: expectedSize });
+    }, [data.id, data.model, data.resolution, data.size, updateData]);
 
     useEffect(() => {
         promptDraftRef.current = promptDraft;
@@ -749,13 +811,22 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
 
     const triggerGenerate = useCallback(() => {
         if (data.isLoading || !isConfigured) return;
-        commitPromptToNode();
-        window.setTimeout(() => onGenerate(data.id), 0);
+        const livePrompt = normalizePromptInput(inputRef.current?.getValue() ?? promptDraftRef.current);
+        if (!livePrompt.trim()) {
+            alert('Prompt is required.');
+            return;
+        }
+        const committedPrompt = commitPromptToNode(livePrompt);
+        const generationOverrides: Partial<NodeData> = {
+            ...latestGenerationConfigRef.current,
+            prompt: committedPrompt,
+        };
+        window.setTimeout(() => onGenerate(data.id, generationOverrides), 0);
     }, [commitPromptToNode, data.id, data.isLoading, isConfigured, onGenerate]);
 
     const handleRatioChange = (ratio: string) => {
         if (!ratio.includes(':')) {
-            updateData(data.id, { aspectRatio: ratio });
+            applyImmediateNodeUpdates({ aspectRatio: ratio });
             return;
         }
 
@@ -766,7 +837,7 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
         const wR = parseFloat(wStr);
         const hR = parseFloat(hStr);
         if (!Number.isFinite(wR) || !Number.isFinite(hR) || hR <= 0) {
-            updateData(data.id, { aspectRatio: ratio });
+            applyImmediateNodeUpdates({ aspectRatio: ratio });
             return;
         }
         const r = wR / hR;
@@ -779,7 +850,7 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
             newW = baseSize;
             newH = baseSize / r;
         }
-        updateData(data.id, { aspectRatio: ratio, width: Math.round(newW), height: Math.round(newH) });
+        applyImmediateNodeUpdates({ aspectRatio: ratio, width: Math.round(newW), height: Math.round(newH) });
     };
     
     const insertImageToken = (index: number) => {
@@ -1040,18 +1111,18 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
                   <div className="h-px w-full my-1 opacity-50 bg-gradient-to-r from-transparent via-gray-500/20 to-transparent"></div>
 
                   <div className="flex items-center justify-between gap-2 h-7">
-                       <LocalCustomDropdown options={groupedVideoModels} value={data.model || 'Sora 2'} onChange={(val: any) => updateData(data.id, { model: val })} isOpen={activeDropdown === 'model'} onToggle={() => setActiveDropdown(activeDropdown === 'model' ? null : 'model')} onClose={() => setActiveDropdown(null)} align="left" width="w-[130px]" isDark={isDark} />
+                       <LocalCustomDropdown options={groupedVideoModels} value={data.model || 'Sora 2'} onChange={(val: any) => applyImmediateNodeUpdates({ model: val })} isOpen={activeDropdown === 'model'} onToggle={() => setActiveDropdown(activeDropdown === 'model' ? null : 'model')} onClose={() => setActiveDropdown(null)} width="w-[200px]" triggerWidth="w-[112px]" showOptionIcons isDark={isDark} />
                        <div className={`w-px h-3 ${dividerColor}`}></div>
                        <div className="flex items-center gap-1" data-interactive="true">
                           <LocalCustomDropdown icon={Icons.Crop} options={ratioOptions} value={data.aspectRatio || '16:9'} onChange={handleRatioChange} isOpen={activeDropdown === 'ratio'} onToggle={() => setActiveDropdown(activeDropdown === 'ratio' ? null : 'ratio')} onClose={() => setActiveDropdown(null)} disabledOptions={constraints.disabledRatios} isDark={isDark} />
-                          <LocalCustomDropdown icon={Icons.Monitor} options={resOptions} value={displayResValue || '720p'} onChange={(val: any) => updateData(data.id, { resolution: val })} isOpen={activeDropdown === 'res'} onToggle={() => setActiveDropdown(activeDropdown === 'res' ? null : 'res')} onClose={() => setActiveDropdown(null)} disabledOptions={constraints.disabledRes} isDark={isDark} />
-                          <LocalCustomDropdown icon={Icons.Clock} options={durOptions} value={data.duration || '5s'} onChange={(val: any) => updateData(data.id, { duration: val })} isOpen={activeDropdown === 'duration'} onToggle={() => setActiveDropdown(activeDropdown === 'duration' ? null : 'duration')} onClose={() => setActiveDropdown(null)} disabledOptions={constraints.disabledDurations} isDark={isDark} />
-                          <LocalCustomDropdown icon={Icons.Layers} options={[1, 2, 3, 4]} value={data.count || 1} onChange={(val: any) => updateData(data.id, { count: val })} isOpen={activeDropdown === 'count'} onToggle={() => setActiveDropdown(activeDropdown === 'count' ? null : 'count')} onClose={() => setActiveDropdown(null)} isDark={isDark} />
+                          <LocalCustomDropdown icon={Icons.Monitor} options={resOptions} value={displayResValue || '720p'} onChange={(val: any) => applyImmediateNodeUpdates({ resolution: val })} isOpen={activeDropdown === 'res'} onToggle={() => setActiveDropdown(activeDropdown === 'res' ? null : 'res')} onClose={() => setActiveDropdown(null)} disabledOptions={constraints.disabledRes} isDark={isDark} />
+                          <LocalCustomDropdown icon={Icons.Clock} options={durOptions} value={data.duration || '5s'} onChange={(val: any) => applyImmediateNodeUpdates({ duration: val })} isOpen={activeDropdown === 'duration'} onToggle={() => setActiveDropdown(activeDropdown === 'duration' ? null : 'duration')} onClose={() => setActiveDropdown(null)} disabledOptions={constraints.disabledDurations} isDark={isDark} />
+                          <LocalCustomDropdown icon={Icons.Layers} options={[1, 2, 3, 4]} value={data.count || 1} onChange={(val: any) => applyImmediateNodeUpdates({ count: val })} isOpen={activeDropdown === 'count'} onToggle={() => setActiveDropdown(activeDropdown === 'count' ? null : 'count')} onClose={() => setActiveDropdown(null)} isDark={isDark} />
                           
                           <button 
                               className={`h-full px-2 rounded flex items-center justify-center transition-colors ${canOptimize ? (data.promptOptimize ? (isDark ? 'text-cyan-400 bg-cyan-500/10' : 'text-cyan-600 bg-cyan-50') : (isDark ? 'text-zinc-500 hover:text-gray-300 hover:bg-white/5' : 'text-gray-400 hover:text-gray-600 hover:bg-gray-100')) : (isDark ? 'text-zinc-700 opacity-50 cursor-not-allowed' : 'text-gray-200 opacity-50 cursor-not-allowed')}`} 
-                              onClick={() => canOptimize && updateData(data.id, { promptOptimize: !data.promptOptimize })}
-                              onTouchEnd={(e) => { if (canOptimize) { e.preventDefault(); e.stopPropagation(); updateData(data.id, { promptOptimize: !data.promptOptimize }); } }}
+                              onClick={() => canOptimize && applyImmediateNodeUpdates({ promptOptimize: !data.promptOptimize })}
+                              onTouchEnd={(e) => { if (canOptimize) { e.preventDefault(); e.stopPropagation(); applyImmediateNodeUpdates({ promptOptimize: !data.promptOptimize }); } }}
                               title={canOptimize ? `Prompt Optimization: ${data.promptOptimize ? 'ON' : 'OFF'}` : 'Prompt Optimization not supported'}
                               disabled={!canOptimize}
                               data-interactive="true"

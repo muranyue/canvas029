@@ -297,7 +297,7 @@ ContentEditablePromptInput.displayName = 'ContentEditablePromptInput';
 interface TextToImageNodeProps {
   data: NodeData;
   updateData: (id: string, updates: Partial<NodeData>) => void;
-  onGenerate: (id: string) => void;
+  onGenerate: (id: string, overrides?: Partial<NodeData>) => void;
   selected?: boolean;
   showControls?: boolean;
   inputs?: { src: string, isVideo: boolean }[];
@@ -319,6 +319,14 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
     const [promptDraft, setPromptDraft] = useState(() => normalizePromptInput(data.prompt || ''));
     const inputRef = useRef<PromptInputHandle>(null);
     const promptDraftRef = useRef(promptDraft);
+    const latestGenerationConfigRef = useRef<Partial<NodeData>>({
+        prompt: data.prompt,
+        model: data.model,
+        aspectRatio: data.aspectRatio,
+        resolution: data.resolution,
+        count: data.count,
+        promptOptimize: data.promptOptimize,
+    });
 
     const isSelectedAndStable = selected && !isSelecting;
 
@@ -346,13 +354,31 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
 
     useEffect(() => { if (isSelectedAndStable && showControls) { const t = setTimeout(() => setDeferredInputs(true), 100); return () => clearTimeout(t); } else setDeferredInputs(false); }, [isSelectedAndStable, showControls]);
 
+    const applyImmediateNodeUpdates = useCallback((updates: Partial<NodeData>) => {
+        latestGenerationConfigRef.current = { ...latestGenerationConfigRef.current, ...updates };
+        updateData(data.id, updates);
+    }, [data.id, updateData]);
+
     const commitPromptToNode = useCallback((nextPrompt?: string) => {
         const normalizedValue = normalizePromptInput(nextPrompt ?? promptDraftRef.current);
         promptDraftRef.current = normalizedValue;
         setPromptDraft(prev => (prev === normalizedValue ? prev : normalizedValue));
+        latestGenerationConfigRef.current = { ...latestGenerationConfigRef.current, prompt: normalizedValue };
         updateData(data.id, { prompt: normalizedValue });
         return normalizedValue;
     }, [data.id, updateData]);
+
+    useEffect(() => {
+        latestGenerationConfigRef.current = {
+            ...latestGenerationConfigRef.current,
+            prompt: data.prompt,
+            model: data.model,
+            aspectRatio: data.aspectRatio,
+            resolution: data.resolution,
+            count: data.count,
+            promptOptimize: data.promptOptimize,
+        };
+    }, [data.prompt, data.model, data.aspectRatio, data.resolution, data.count, data.promptOptimize]);
 
     useEffect(() => {
         promptDraftRef.current = promptDraft;
@@ -381,8 +407,12 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
 
     const triggerGenerate = useCallback(() => {
         if (data.isLoading || !isConfigured) return;
-        commitPromptToNode();
-        window.setTimeout(() => onGenerate(data.id), 0);
+        const committedPrompt = commitPromptToNode();
+        const generationOverrides: Partial<NodeData> = {
+            ...latestGenerationConfigRef.current,
+            prompt: committedPrompt,
+        };
+        window.setTimeout(() => onGenerate(data.id, generationOverrides), 0);
     }, [commitPromptToNode, data.id, data.isLoading, isConfigured, onGenerate]);
 
     // Get Rules for current model
@@ -412,7 +442,7 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
             newW = baseSize;
             newH = baseSize / r;
         }
-        updateData(data.id, { aspectRatio: ratio, width: Math.round(newW), height: Math.round(newH) });
+        applyImmediateNodeUpdates({ aspectRatio: ratio, width: Math.round(newW), height: Math.round(newH) });
     };
 
     const hasResult = !!data.imageSrc && !data.isLoading;
@@ -421,9 +451,9 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
     
     // Auto-correct
     useEffect(() => { 
-        if (data.aspectRatio && !supportedRatios.includes(data.aspectRatio)) updateData(data.id, { aspectRatio: '1:1' }); 
-        if (data.resolution && !supportedResolutions.includes(data.resolution)) updateData(data.id, { resolution: supportedResolutions[0] });
-    }, [data.model, data.aspectRatio, data.resolution, data.id, updateData, supportedRatios, supportedResolutions]);
+        if (data.aspectRatio && !supportedRatios.includes(data.aspectRatio)) applyImmediateNodeUpdates({ aspectRatio: '1:1' }); 
+        if (data.resolution && !supportedResolutions.includes(data.resolution)) applyImmediateNodeUpdates({ resolution: supportedResolutions[0] });
+    }, [data.model, data.aspectRatio, data.resolution, applyImmediateNodeUpdates, supportedRatios, supportedResolutions]);
 
     const containerBg = isDark ? 'bg-[#18181B]' : 'bg-white';
     const containerBorder = selected ? 'border-cyan-500 shadow-[0_0_0_1px_rgba(6,182,212,1)]' : (isDark ? 'border-zinc-800' : 'border-gray-200');
@@ -516,16 +546,16 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
                       </div>
                       
                       <div className="flex items-center justify-between gap-2 h-7">
-                          <LocalCustomDropdown options={imageModels} value={data.model || 'BananaPro'} onChange={(val: any) => updateData(data.id, { model: val })} isOpen={activeDropdown === 'model'} onToggle={() => setActiveDropdown(activeDropdown === 'model' ? null : 'model')} onClose={() => setActiveDropdown(null)} align="left" width="w-[130px]" isDark={isDark} />
+                          <LocalCustomDropdown options={imageModels} value={data.model || 'BananaPro'} onChange={(val: any) => applyImmediateNodeUpdates({ model: val })} isOpen={activeDropdown === 'model'} onToggle={() => setActiveDropdown(activeDropdown === 'model' ? null : 'model')} onClose={() => setActiveDropdown(null)} width="w-[200px]" triggerWidth="w-[112px]" showOptionIcons isDark={isDark} />
                           <div className={`w-px h-3 ${dividerColor}`}></div>
                           <div className="flex items-center gap-1" data-interactive="true">
                               <LocalCustomDropdown icon={Icons.Crop} options={supportedRatios} value={data.aspectRatio || '1:1'} onChange={handleRatioChange} isOpen={activeDropdown === 'ratio'} onToggle={() => setActiveDropdown(activeDropdown === 'ratio' ? null : 'ratio')} onClose={() => setActiveDropdown(null)} isDark={isDark} />
-                              <LocalCustomDropdown icon={Icons.Monitor} options={supportedResolutions} value={data.resolution || '1k'} onChange={(val: any) => updateData(data.id, { resolution: val })} isOpen={activeDropdown === 'res'} onToggle={() => setActiveDropdown(activeDropdown === 'res' ? null : 'res')} onClose={() => setActiveDropdown(null)} disabledOptions={['1k', '2k', '4k'].filter(r => !supportedResolutions.includes(r))} isDark={isDark} />
-                              <LocalCustomDropdown icon={Icons.Layers} options={[1, 2, 3, 4]} value={data.count || 1} onChange={(val: any) => updateData(data.id, { count: val })} isOpen={activeDropdown === 'count'} onToggle={() => setActiveDropdown(activeDropdown === 'count' ? null : 'count')} onClose={() => setActiveDropdown(null)} isDark={isDark} />
+                              <LocalCustomDropdown icon={Icons.Monitor} options={supportedResolutions} value={data.resolution || '1k'} onChange={(val: any) => applyImmediateNodeUpdates({ resolution: val })} isOpen={activeDropdown === 'res'} onToggle={() => setActiveDropdown(activeDropdown === 'res' ? null : 'res')} onClose={() => setActiveDropdown(null)} disabledOptions={['1k', '2k', '4k'].filter(r => !supportedResolutions.includes(r))} isDark={isDark} />
+                              <LocalCustomDropdown icon={Icons.Layers} options={[1, 2, 3, 4]} value={data.count || 1} onChange={(val: any) => applyImmediateNodeUpdates({ count: val })} isOpen={activeDropdown === 'count'} onToggle={() => setActiveDropdown(activeDropdown === 'count' ? null : 'count')} onClose={() => setActiveDropdown(null)} isDark={isDark} />
                               
                               <button 
                                   className={`h-full px-2 rounded flex items-center justify-center transition-colors ${canOptimize ? (data.promptOptimize ? (isDark ? 'text-cyan-400 bg-cyan-500/10' : 'text-cyan-600 bg-cyan-50') : (isDark ? 'text-zinc-500 hover:text-gray-300 hover:bg-white/5' : 'text-gray-400 hover:text-gray-600 hover:bg-gray-100')) : (isDark ? 'text-zinc-700 opacity-50 cursor-not-allowed' : 'text-gray-200 opacity-50 cursor-not-allowed')}`} 
-                                  onClick={() => canOptimize && updateData(data.id, { promptOptimize: !data.promptOptimize })}
+                                  onClick={() => canOptimize && applyImmediateNodeUpdates({ promptOptimize: !data.promptOptimize })}
                                   title={canOptimize ? `Prompt Optimization: ${data.promptOptimize ? 'ON' : 'OFF'}` : 'Prompt Optimization not supported'}
                                   disabled={!canOptimize}
                                   data-interactive="true"

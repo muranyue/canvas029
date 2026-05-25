@@ -2,6 +2,10 @@
 import { ModelConfig, ModelDef } from "../types";
 import { fetchThirdParty, constructUrl } from "../network";
 
+const IMGBB_UPLOAD_URL = 'https://api.imgbb.com/1/upload';
+const IMGBB_API_KEY = '3fcc8e95dc5395ae49bfedcb59302ca1';
+const IMGBB_EXPIRATION_SECONDS = 3600;
+
 // Helper to clean prompt tags (generic fallback)
 const cleanPrompt = (prompt: string): string => {
     return prompt.replace(/@(?:Image|Video|图片|视频)(?:\s+)?(\d+)/gi, 'Image $1');
@@ -118,6 +122,131 @@ const inferImageExtension = (source: string, mimeType: string = ''): string => {
     return 'jpg';
 };
 
+const dataUrlToBase64 = (dataUrl: string): string => {
+    const parts = dataUrl.split(',');
+    if (parts.length < 2 || !parts[1]) {
+        throw new Error('Invalid data URL image');
+    }
+    return parts[1];
+};
+
+const blobToBase64 = (blob: Blob): Promise<string> => {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+            const result = reader.result;
+            if (typeof result !== 'string') {
+                reject(new Error('Failed to read blob image'));
+                return;
+            }
+            try {
+                resolve(dataUrlToBase64(result));
+            } catch (e) {
+                reject(e);
+            }
+        };
+        reader.onerror = () => reject(new Error('Failed to read blob image'));
+        reader.readAsDataURL(blob);
+    });
+};
+
+const isLikelyPrivateOrLocalHttpUrl = (value: string): boolean => {
+    try {
+        const url = new URL(value);
+        const host = (url.hostname || '').toLowerCase();
+        if (!host) return true;
+        if (host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host.endsWith('.local')) return true;
+        if (/^10\./.test(host)) return true;
+        if (/^192\.168\./.test(host)) return true;
+        if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return true;
+        return false;
+    } catch (_err) {
+        return true;
+    }
+};
+
+const toImgbbImageParam = async (inputImage: string): Promise<string> => {
+    if (!inputImage) {
+        throw new Error('Empty input image');
+    }
+
+    if (inputImage.startsWith('data:image/')) {
+        return dataUrlToBase64(inputImage);
+    }
+
+    if (inputImage.startsWith('blob:')) {
+        const res = await fetch(inputImage);
+        if (!res.ok) {
+            throw new Error(`Failed to resolve blob image (${res.status})`);
+        }
+        const blob = await res.blob();
+        return blobToBase64(blob);
+    }
+
+    if (/^https?:\/\//i.test(inputImage) && !isLikelyPrivateOrLocalHttpUrl(inputImage)) {
+        return inputImage;
+    }
+
+    if (/^https?:\/\//i.test(inputImage)) {
+        const res = await fetch(inputImage);
+        if (!res.ok) {
+            throw new Error(`Failed to fetch local/private image (${res.status})`);
+        }
+        const blob = await res.blob();
+        return blobToBase64(blob);
+    }
+
+    throw new Error('Unsupported input image format');
+};
+
+const uploadToImgbb = async (inputImage: string): Promise<string> => {
+    const imageParam = await toImgbbImageParam(inputImage);
+    const form = new FormData();
+    form.append('key', IMGBB_API_KEY);
+    form.append('image', imageParam);
+    form.append('expiration', String(IMGBB_EXPIRATION_SECONDS));
+
+    const res = await fetch(IMGBB_UPLOAD_URL, {
+        method: 'POST',
+        body: form,
+    });
+
+    const rawText = await res.text();
+    if (!res.ok) {
+        throw new Error(`ImgBB upload failed (${res.status}): ${rawText.slice(0, 300)}`);
+    }
+
+    let json: any;
+    try {
+        json = rawText ? JSON.parse(rawText) : {};
+    } catch (_err) {
+        throw new Error('ImgBB upload returned invalid JSON');
+    }
+
+    if (!json?.success || !json?.data?.url) {
+        const msg = json?.error?.message || json?.status_txt || 'Unknown upload error';
+        throw new Error(`ImgBB upload failed: ${msg}`);
+    }
+
+    return json.data.url;
+};
+
+const resolveVeoInputImages = async (inputImages: string[]): Promise<string[]> => {
+    const normalized = Array.isArray(inputImages)
+        ? inputImages.map((src) => (typeof src === 'string' ? src.trim() : '')).filter((src) => !!src)
+        : [];
+    if (normalized.length === 0) return [];
+
+    const resolved = await Promise.all(normalized.map(async (src) => {
+        if (/^https?:\/\//i.test(src) && !isLikelyPrivateOrLocalHttpUrl(src)) {
+            return src;
+        }
+        return uploadToImgbb(src);
+    }));
+
+    return resolved.filter((src) => !!src && /^https?:\/\//i.test(src));
+};
+
 const dataUrlToFile = (dataUrl: string, index: number): File => {
     const [header, base64Data] = dataUrl.split(',');
     if (!header || !base64Data) {
@@ -164,6 +293,7 @@ const extractVeoVideoUrl = (data: any): string => {
         data?.url,
         data?.video_url,
         data?.output,
+        data?.upsample_video_url,
         data?.video?.url,
         data?.data?.url,
         data?.data?.video_url,
@@ -172,6 +302,7 @@ const extractVeoVideoUrl = (data: any): string => {
         data?.result?.url,
         data?.result?.video_url,
         data?.detail?.video_url,
+        data?.detail?.upsample_video_url,
         data?.detail?.upsample_video_url
     ];
 
@@ -189,6 +320,9 @@ const extractVeoStatus = (data: any): string => {
         data?.status,
         data?.state,
         data?.task_status,
+        data?.detail?.status,
+        data?.detail?.video_generation_status,
+        data?.detail?.upsample_status,
         data?.data?.status,
         data?.data?.state,
         data?.data?.task_status
@@ -210,6 +344,10 @@ const extractVeoError = (data: any): string => {
         typeof data?.error === 'string' ? data.error : '',
         data?.message,
         data?.msg,
+        data?.error_message,
+        data?.video_generation_error,
+        data?.detail?.error_message,
+        data?.detail?.video_generation_error,
         data?.data?.fail_reason,
         data?.data?.error?.message,
         typeof data?.data?.error === 'string' ? data.data.error : '',
@@ -233,6 +371,9 @@ const buildVeoQueryUrl = (config: ModelConfig, targetUrl: string, taskId: string
     }
 
     const queryBase = constructUrl(config.baseUrl, queryEndpoint);
+    if (/\/v1\/video\/query$/i.test(queryBase)) {
+        return `${queryBase}?id=${encodeURIComponent(taskId)}`;
+    }
     if (queryBase.includes('{id}')) {
         return queryBase.replace('{id}', taskId);
     }
@@ -252,46 +393,41 @@ export const generateVeo3Video = async (
     isStartEndMode: boolean = false,
     allowLastFrame: boolean = true
 ): Promise<string> => {
-    const targetUrl = constructUrl(config.baseUrl, config.endpoint || '/v1/videos');
-    const processedPrompt = cleanPrompt(prompt);
-    const seconds = parseInt(String(duration || '').replace('s', ''), 10) || 8;
+    const targetUrl = constructUrl(config.baseUrl, config.endpoint || '/v1/video/create');
+    const processedPrompt = cleanPrompt(prompt).trim();
+    if (!processedPrompt) {
+        throw new Error('Prompt is required.');
+    }
     const size = toVeoVideoSize(aspectRatio);
     const enableUpsample = size === '1280x720';
 
-    const payload = new FormData();
-    payload.append('model', config.modelId);
-    payload.append('prompt', processedPrompt);
-    payload.append('size', size);
-    payload.append('seconds', String(seconds));
-    payload.append('watermark', String(watermark));
-    payload.append('enable_upsample', String(enableUpsample));
+    const filteredImages = inputImages.filter(Boolean);
+    const imagesToUpload = filteredImages.length > 0
+        ? (isStartEndMode && allowLastFrame && filteredImages.length > 1
+            ? [filteredImages[0], filteredImages[filteredImages.length - 1]]
+            : [filteredImages[0]])
+        : [];
+    const resolvedImages = await resolveVeoInputImages(imagesToUpload);
 
-    const appendInputReference = async (source: string, index: number) => {
-        if (!source) return;
-        try {
-            const file = await toInputReferenceFile(source, index);
-            payload.append('input_reference', file, file.name);
-        } catch (e: any) {
-            if (/^https?:\/\//i.test(source)) {
-                console.warn(`Fallback to URL input_reference for image ${index + 1}`, e);
-                payload.append('input_reference', source);
-            } else {
-                throw new Error(`Unable to read frame image ${index + 1}: ${e?.message || e}`);
-            }
-        }
+    const payload: any = {
+        model: config.modelId,
+        prompt: processedPrompt,
+        aspect_ratio: aspectRatio,
+        enhance_prompt: true,
+        enable_upsample: enableUpsample,
     };
 
-    const filteredImages = inputImages.filter(Boolean);
-    if (filteredImages.length > 0) {
-        const imagesToUpload = isStartEndMode && allowLastFrame && filteredImages.length > 1
-            ? [filteredImages[0], filteredImages[filteredImages.length - 1]]
-            : [filteredImages[0]];
-        for (let i = 0; i < imagesToUpload.length; i++) {
-            await appendInputReference(imagesToUpload[i], i);
-        }
+    if (resolvedImages.length > 0) {
+        payload.images = resolvedImages;
     }
 
-    const res = await fetchThirdParty(targetUrl, 'POST', payload, config, { timeout: 120000, retries: 1, isFormData: true });
+    const res = await fetchThirdParty(targetUrl, 'POST', payload, config, {
+        timeout: 120000,
+        retries: 1,
+        extraHeaders: {
+            'Accept': 'application/json',
+        }
+    });
     const directUrl = extractVeoVideoUrl(res);
     if (directUrl) {
         return directUrl;
@@ -313,7 +449,13 @@ export const generateVeo3Video = async (
 
         let check: any;
         try {
-            check = await fetchThirdParty(queryUrl, 'GET', null, config, { timeout: 10000 });
+            check = await fetchThirdParty(queryUrl, 'GET', null, config, {
+                timeout: 10000,
+                extraHeaders: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                }
+            });
         } catch (e: any) {
             if (e?.status === 404) {
                 attempts++;
@@ -325,12 +467,12 @@ export const generateVeo3Video = async (
         }
 
         const status = extractVeoStatus(check);
-        if (['completed', 'success', 'succeeded', 'ok', 'finish', 'finished'].includes(status)) {
+        if (['completed', 'success', 'succeeded', 'ok', 'finish', 'finished', 'media_generation_status_successful'].includes(status)) {
             const videoUrl = extractVeoVideoUrl(check);
             if (videoUrl) return videoUrl;
             throw new Error(`Veo3 completed but no video url found: ${JSON.stringify(check)}`);
         }
-        if (['failed', 'failure', 'error', 'cancelled', 'canceled'].includes(status)) {
+        if (['failed', 'failure', 'error', 'cancelled', 'canceled', 'media_generation_status_failed'].includes(status)) {
             throw new Error(`Veo3 failed: ${extractVeoError(check)}`);
         }
 
@@ -343,51 +485,111 @@ export const generateGrokVideo = async (
     config: ModelConfig,
     prompt: string,
     aspectRatio: string,
-    resolution: string,
+    grokSize: string,
+    duration: string,
     inputImages: string[]
 ): Promise<string> => {
-     const targetUrl = constructUrl(config.baseUrl, config.endpoint);
-     const processedPrompt = cleanPrompt(prompt);
-     
-     const size = (resolution || '720p').toUpperCase();
-     const payload: any = {
-         model: config.modelId,
-         prompt: processedPrompt,
-         aspect_ratio: aspectRatio,
-         size: size,
+     const effectiveBaseUrl = (!config.baseUrl || /localhost:3000/i.test(config.baseUrl) || /api\.openai\.com/i.test(config.baseUrl))
+        ? 'https://www.geeknow.top'
+        : config.baseUrl;
+     const effectiveEndpoint = /^\/v1\/video(\/create)?$/i.test(String(config.endpoint || '').trim())
+        ? '/v1/videos'
+        : (config.endpoint || '/v1/videos');
+     const effectiveQueryEndpoint = (!config.queryEndpoint || /^\/v1\/video\/query$/i.test(String(config.queryEndpoint).trim()))
+        ? '/v1/videos/{task_id}'
+        : config.queryEndpoint;
+     const effectiveConfig = {
+        ...config,
+        baseUrl: effectiveBaseUrl,
+        endpoint: effectiveEndpoint,
+        queryEndpoint: effectiveQueryEndpoint,
      };
-     
-     if (inputImages.length > 0) {
-         payload.images = inputImages;
+
+     const targetUrl = constructUrl(effectiveConfig.baseUrl, effectiveConfig.endpoint);
+     const processedPrompt = cleanPrompt(prompt);
+
+     const normalizedSizeInput = String(grokSize || '').trim();
+     const normalizedSizeKey = normalizedSizeInput.toLowerCase();
+     const sizeValue = normalizedSizeKey === '1080p'
+        ? '1080P'
+        : normalizedSizeKey === '720p'
+            ? '720P'
+            : (/^1080P$/i.test(normalizedSizeInput) ? '1080P' : '720P');
+     const normalizedDurationInput = String(duration || '').trim().toLowerCase();
+     const secondsValue = normalizedDurationInput === '10s' || normalizedDurationInput === '10'
+        ? '10'
+        : '6';
+     // Grok duration is coupled to model id: base = 6s, pro = 10s.
+     const modelId = secondsValue === '10' ? 'grok-video-3-pro' : 'grok-video-3';
+     const payload = new FormData();
+     payload.append('model', modelId);
+     payload.append('prompt', processedPrompt);
+     if (aspectRatio) payload.append('aspect_ratio', aspectRatio);
+     // Grok uses provider-specific size tokens instead of the generic resolution field.
+     payload.append('size', sizeValue);
+     payload.append('seconds', secondsValue);
+
+     const appendInputReference = async (source: string, index: number) => {
+         if (!source) return;
+         try {
+             const file = await toInputReferenceFile(source, index);
+             payload.append('input_reference', file, file.name);
+         } catch (e: any) {
+             if (/^https?:\/\//i.test(source)) {
+                 console.warn(`Fallback to URL input_reference for Grok reference ${index + 1}`, e);
+                 payload.append('input_reference', source);
+             } else {
+                 throw new Error(`Unable to read Grok reference ${index + 1}: ${e?.message || e}`);
+             }
+         }
+     };
+
+     const references = inputImages.filter(Boolean);
+     for (let i = 0; i < references.length; i++) {
+         await appendInputReference(references[i], i);
      }
 
-     const res = await fetchThirdParty(targetUrl, 'POST', payload, config, { timeout: 120000 });
-     
-     if (res.url || res.data?.url) {
-         return res.url || res.data?.url;
-     }
+     console.info('[Grok video 3] submit payload', {
+         model: modelId,
+         seconds: secondsValue,
+         size: sizeValue,
+         aspect_ratio: aspectRatio,
+         input_reference_count: references.length,
+     });
+
+     const res = await fetchThirdParty(targetUrl, 'POST', payload, effectiveConfig, { timeout: 120000, isFormData: true });
 
      const taskId = res.id || res.task_id || res.data?.id;
      if (!taskId) throw new Error("No Task ID returned from Grok");
-     
-     const queryEndpoint = config.queryEndpoint || '/v1/video/query';
-     const qUrl = constructUrl(config.baseUrl, queryEndpoint);
+
+     const queryTemplate = effectiveConfig.queryEndpoint || '/v1/videos/{task_id}';
+     const queryEndpoint = queryTemplate
+        .replace('{task_id}', encodeURIComponent(taskId))
+        .replace('{id}', encodeURIComponent(taskId));
+     const qUrl = constructUrl(effectiveConfig.baseUrl, queryEndpoint);
 
      let attempts = 0;
      while (attempts < 120) {
         await new Promise(r => setTimeout(r, 5000));
         try {
-            const finalUrl = `${qUrl}?id=${taskId}`;
-            const check = await fetchThirdParty(finalUrl, 'GET', null, config, { timeout: 10000 });
+            const check = await fetchThirdParty(qUrl, 'GET', null, effectiveConfig, { timeout: 10000 });
             const status = (check.status || check.data?.status || '').toString().toLowerCase();
-            
-            if (['success', 'succeeded', 'completed', 'ok'].includes(status)) {
+
+            if (['success', 'succeeded', 'completed', 'complete', 'ok'].includes(status)) {
+                 if (check.video_url) return check.video_url;
+                 if (check.data?.video_url) return check.data.video_url;
                  if (check.url) return check.url;
                  if (check.data?.url) return check.data.url;
-                 if (check.data?.video_url) return check.data.video_url;
-                 if (check.video_url) return check.video_url;
+                 throw new Error(`Grok completed but no video url found: ${JSON.stringify(check)}`);
             } else if (['failed', 'failure', 'error'].includes(status)) {
-                 throw new Error(`Grok failed: ${check.fail_reason || check.error || 'Unknown error'}`);
+                 const errorMessage =
+                    check.error?.message ||
+                    check.data?.error?.message ||
+                    check.fail_reason ||
+                    check.data?.fail_reason ||
+                    check.error ||
+                    'Unknown error';
+                 throw new Error(`Grok failed: ${errorMessage}`);
             }
         } catch (e: any) {
             if (attempts > 20 && e.isNonRetryable) throw e;

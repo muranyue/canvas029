@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useRef, memo } from 'react';
 import { Icons } from '../../Icons';
 import { NodeData } from '../../../types';
+import { BrandIcon } from '../../modelIcons';
 
 // --- Local Components (Extracted) ---
 
@@ -62,7 +63,21 @@ const AspectRatioIcon = ({ ratio, isDark, className }: { ratio: string, isDark: 
     );
 };
 
-export const LocalCustomDropdown = ({ options, value, onChange, isOpen, onToggle, onClose, icon: Icon, width = "w-max", align = "center", disabledOptions = [], isDark = true }: any) => {
+export const LocalCustomDropdown = ({
+    options,
+    value,
+    onChange,
+    isOpen,
+    onToggle,
+    onClose,
+    icon: Icon,
+    width = "w-max",
+    align = "center",
+    disabledOptions = [],
+    isDark = true,
+    showOptionIcons = false,
+    triggerWidth = '',
+}: any) => {
     const ref = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
     const [hoveredGroup, setHoveredGroup] = useState<string | null>(null);
@@ -114,21 +129,38 @@ export const LocalCustomDropdown = ({ options, value, onChange, isOpen, onToggle
     const ratioIconClass = isOpen 
         ? 'border-cyan-400' 
         : (isDark ? 'border-zinc-500 group-hover:border-zinc-300' : 'border-gray-400 group-hover:border-gray-600');
+    const showBrandIcons = showOptionIcons && !isRatioValue;
+    const panelWidthClass = showOptionIcons ? `${width} min-w-[190px] max-w-[280px]` : `${width} min-w-[120px]`;
+    const subMenuWidthClass = showOptionIcons ? 'w-[220px]' : 'w-[130px]';
+    const triggerTextClass = showBrandIcons
+        ? 'min-w-0 flex-1 truncate text-left'
+        : (Icon || isRatioValue
+            ? 'min-w-[16px] text-center whitespace-nowrap'
+            : 'max-w-[70px] truncate');
 
     return (
         <div className="relative h-full flex items-center" ref={ref} data-interactive="true">
-            <div className={`flex items-center gap-1.5 cursor-pointer group h-full px-1.5 rounded transition-colors ${isOpen ? (isDark ? 'bg-white/5' : 'bg-gray-100') : ''} ${hoverClass}`} onClick={(e) => { e.stopPropagation(); onToggle(); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); onToggle(); }} data-interactive="true">
+            <div className={`flex min-w-0 items-center gap-1 cursor-pointer group h-full px-1.5 rounded transition-colors ${triggerWidth} ${isOpen ? (isDark ? 'bg-white/5' : 'bg-gray-100') : ''} ${hoverClass}`} onClick={(e) => { e.stopPropagation(); onToggle(); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); onToggle(); }} data-interactive="true">
                 {isRatioValue ? (
                     <AspectRatioIcon ratio={value} isDark={isDark} className={ratioIconClass} />
+                ) : showBrandIcons ? (
+                    <BrandIcon
+                        label={String(value ?? '')}
+                        size={11}
+                        mode="model"
+                        fallbackIcon={Icons.Database}
+                        whiteOnDark={isDark}
+                        className={isOpen ? 'opacity-100' : 'opacity-90'}
+                    />
                 ) : (
                     Icon && <Icon size={13} className={`transition-colors ${isOpen ? 'text-cyan-400' : iconColor}`} />
                 )}
-                <span className={`text-[10px] font-medium transition-colors select-none ${isOpen ? (isDark ? 'text-gray-200' : 'text-gray-900') : (isDark ? 'text-zinc-400 group-hover:text-zinc-200' : 'text-gray-500 group-hover:text-gray-700')} ${Icon || isRatioValue ? 'min-w-[16px] text-center' : 'max-w-[70px] truncate'}`}>{value}</span>
+                <span title={String(value ?? '')} className={`text-[10px] font-medium transition-colors select-none ${isOpen ? (isDark ? 'text-gray-200' : 'text-gray-900') : (isDark ? 'text-zinc-400 group-hover:text-zinc-200' : 'text-gray-500 group-hover:text-gray-700')} ${triggerTextClass}`}>{value}</span>
                 {!Icon && !isRatioValue && <Icons.ChevronRight size={10} className={`transition-all duration-200 ${isOpen ? 'rotate-[-90deg] text-cyan-400' : `rotate-90 ${isDark ? 'text-zinc-600 group-hover:text-zinc-400' : 'text-gray-400 group-hover:text-gray-600'}`}`} />}
             </div>
 
             {isOpen && (
-                <div className={`absolute bottom-full mb-2 ${align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'} ${width} min-w-[120px] ${bgClass} border rounded-lg shadow-2xl py-1 z-[100] animate-in fade-in slide-in-from-bottom-2 duration-150 overflow-visible`} onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} data-interactive="true">
+                <div className={`absolute bottom-full mb-2 ${align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'} ${panelWidthClass} ${bgClass} border rounded-lg shadow-2xl py-1 z-[100] animate-in fade-in slide-in-from-bottom-2 duration-150 overflow-visible`} onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} data-interactive="true">
                     <div ref={listRef} className="max-h-[300px] overflow-y-auto custom-scrollbar p-1">
                         {options.map((opt: any) => {
                             const isGroup = typeof opt === 'object';
@@ -184,8 +216,11 @@ export const LocalCustomDropdown = ({ options, value, onChange, isOpen, onToggle
                                         }
                                     }}
                                 >
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex items-center gap-2 min-w-0">
                                         {isRatioDropdown && <AspectRatioIcon ratio={label} isDark={isDark} className={itemRatioClass} />}
+                                        {showOptionIcons && !isRatioDropdown && (
+                                            <BrandIcon label={String(label)} size={12} mode="model" fallbackIcon={Icons.Database} whiteOnDark={isDark} className={isDark ? 'opacity-90' : 'opacity-100'} />
+                                        )}
                                         <span className="whitespace-nowrap pr-2">{label}</span>
                                     </div>
                                     {isSelected && <Icons.Check size={10} className="text-cyan-400 shrink-0 ml-2" />}
@@ -196,7 +231,7 @@ export const LocalCustomDropdown = ({ options, value, onChange, isOpen, onToggle
                     </div>
                     {hoveredGroup && activeGroupItems.length > 0 && (
                         <div 
-                            className={`absolute left-full ml-1.5 w-[130px] ${flyoutBg} border rounded-lg shadow-2xl py-1 z-[110] animate-in fade-in slide-in-from-left-2 duration-150 before:absolute before:-left-4 before:top-0 before:h-full before:w-4 before:bg-transparent`}
+                            className={`absolute left-full ml-1.5 ${subMenuWidthClass} ${flyoutBg} border rounded-lg shadow-2xl py-1 z-[110] animate-in fade-in slide-in-from-left-2 duration-150 before:absolute before:-left-4 before:top-0 before:h-full before:w-4 before:bg-transparent`}
                             style={{ top: flyoutTop }}
                             onMouseEnter={handleMouseEnterFlyout}
                             onMouseLeave={handleMouseLeave}
@@ -224,7 +259,12 @@ export const LocalCustomDropdown = ({ options, value, onChange, isOpen, onToggle
                                                 onClose();
                                             }}
                                         >
-                                            <span className="truncate">{subItem}</span>
+                                            <div className="flex items-center gap-2 min-w-0">
+                                                {showOptionIcons && (
+                                                    <BrandIcon label={subItem} size={12} mode="model" fallbackIcon={Icons.Database} whiteOnDark={isDark} className={isDark ? 'opacity-90' : 'opacity-100'} />
+                                                )}
+                                                <span className="whitespace-nowrap">{subItem}</span>
+                                            </div>
                                             {isSubSelected && <Icons.Check size={10} className="text-cyan-400 shrink-0 ml-2" />}
                                         </div>
                                     );

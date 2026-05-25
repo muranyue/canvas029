@@ -10,7 +10,7 @@ import { GroupNode } from './GroupNode';
 interface NodeContentProps {
   data: NodeData;
   updateData: (id: string, updates: Partial<NodeData>) => void;
-  onGenerate: (id: string) => void;
+  onGenerate: (id: string, overrides?: Partial<NodeData>) => void;
   selected?: boolean;
   showControls?: boolean;
   inputs?: { src: string, isVideo: boolean }[];
