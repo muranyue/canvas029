@@ -1,4 +1,4 @@
-
+﻿
 import React, { useState, useEffect, useRef, memo } from 'react';
 import { Icons } from '../../Icons';
 import { NodeData } from '../../../types';
@@ -16,14 +16,14 @@ export const LocalEditableTitle: React.FC<{ title: string; onUpdate: (newTitle: 
     useEffect(() => { if (!isEditing) setEditValue(title); }, [title, isEditing]);
     const handleBlur = () => { setIsEditing(false); if (editValue.trim() && editValue !== title) onUpdate(editValue.trim().slice(0, 20)); else setEditValue(title); };
     
-    // 处理移动端双击
+    // 澶勭悊绉诲姩绔弻鍑?
     const handleTap = (e: React.TouchEvent) => {
         e.stopPropagation();
         const now = Date.now();
         const timeSinceLastTap = now - lastTapRef.current;
         
         if (timeSinceLastTap < 300 && timeSinceLastTap > 0) {
-            // 双击
+            // 鍙屽嚮
             e.preventDefault();
             setIsEditing(true);
             setEditValue(title);
@@ -81,6 +81,7 @@ export const LocalCustomDropdown = ({
     const ref = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
     const [hoveredGroup, setHoveredGroup] = useState<string | null>(null);
+    const [pinnedGroup, setPinnedGroup] = useState<string | null>(null);
     const [flyoutTop, setFlyoutTop] = useState<number>(0);
     const hoverTimeout = useRef<any>(null);
 
@@ -90,15 +91,27 @@ export const LocalCustomDropdown = ({
         return () => document.removeEventListener('mousedown', handleClickOutside, true);
     }, [isOpen, onClose]);
 
-    useEffect(() => { if (!isOpen) { setHoveredGroup(null); } }, [isOpen]);
+    useEffect(() => {
+        if (!isOpen) {
+            setHoveredGroup(null);
+            setPinnedGroup(null);
+        }
+    }, [isOpen]);
+
+    const updateFlyoutTopForElement = (element: HTMLElement) => {
+        const listEl = listRef.current;
+        if (!listEl) return;
+
+        const listOffsetTop = listEl.offsetTop || 0;
+        const listScrollTop = listEl.scrollTop || 0;
+        const itemOffsetTop = element.offsetTop || 0;
+        const localTop = listOffsetTop + itemOffsetTop - listScrollTop;
+        setFlyoutTop(Math.max(0, localTop));
+    };
 
     const handleMouseEnterGroup = (label: string, e: React.MouseEvent) => {
         if (hoverTimeout.current) clearTimeout(hoverTimeout.current);
-        if (listRef.current) {
-            const listRect = listRef.current.getBoundingClientRect();
-            const itemRect = e.currentTarget.getBoundingClientRect();
-            setFlyoutTop(itemRect.top - listRect.top);
-        }
+        updateFlyoutTopForElement(e.currentTarget as HTMLElement);
         setHoveredGroup(label);
     };
 
@@ -118,7 +131,10 @@ export const LocalCustomDropdown = ({
     const optionHover = isDark ? 'hover:bg-zinc-800 hover:text-gray-200' : 'hover:bg-gray-100 hover:text-gray-900';
     const activeItem = isDark ? 'bg-cyan-500/10 text-cyan-400' : 'bg-cyan-50 text-cyan-600';
     const flyoutBg = isDark ? 'bg-[#1A1D21] border-zinc-700' : 'bg-white border-gray-200';
-    const activeGroupItems = hoveredGroup ? (options.find((o: any) => typeof o === 'object' && o.label === hoveredGroup)?.items || []) : [];
+    // Hovered group should temporarily override the pinned group so the flyout
+    // follows the pointer, then fall back to the pinned group when hover leaves.
+    const activeFlyoutGroup = hoveredGroup || pinnedGroup;
+    const activeGroupItems = activeFlyoutGroup ? (options.find((o: any) => typeof o === 'object' && o.label === activeFlyoutGroup)?.items || []) : [];
 
     // Detect if this is likely an aspect ratio dropdown (options look like "16:9")
     const isRatioDropdown = options.length > 0 && typeof options[0] === 'string' && options[0].includes(':');
@@ -131,7 +147,7 @@ export const LocalCustomDropdown = ({
         : (isDark ? 'border-zinc-500 group-hover:border-zinc-300' : 'border-gray-400 group-hover:border-gray-600');
     const showBrandIcons = showOptionIcons && !isRatioValue;
     const panelWidthClass = showOptionIcons ? `${width} min-w-[190px] max-w-[280px]` : `${width} min-w-[120px]`;
-    const subMenuWidthClass = showOptionIcons ? 'w-[220px]' : 'w-[130px]';
+    const subMenuWidthClass = showOptionIcons ? 'w-[180px]' : 'w-[130px]';
     const triggerTextClass = showBrandIcons
         ? 'min-w-0 flex-1 truncate text-left'
         : (Icon || isRatioValue
@@ -167,12 +183,12 @@ export const LocalCustomDropdown = ({
                             const label = isGroup ? opt.label : opt;
                             const isDisabled = !isGroup && disabledOptions.includes(label);
                             const isSelected = !isGroup && label === value;
-                            const isGroupHovered = isGroup && hoveredGroup === label;
+                            const isGroupActive = isGroup && activeFlyoutGroup === label;
                             const containsSelection = isGroup && opt.items.includes(value);
                             
                             // Dynamic class for list item AspectRatioIcon
                             let itemRatioClass = '';
-                            if (isSelected || (isGroup && isGroupHovered) || containsSelection) {
+                            if (isSelected || isGroupActive || containsSelection) {
                                 itemRatioClass = isDark ? 'border-cyan-400' : 'border-cyan-600';
                             } else {
                                 itemRatioClass = isDark ? 'border-zinc-500 group-hover/item:border-zinc-300' : 'border-gray-400 group-hover/item:border-gray-600';
@@ -184,7 +200,7 @@ export const LocalCustomDropdown = ({
                                     className={`relative px-3 py-1.5 text-[10px] font-medium rounded-md transition-colors flex items-center justify-between group/item cursor-pointer
                                         ${isDisabled 
                                             ? 'text-zinc-600 cursor-not-allowed opacity-50' 
-                                            : (isSelected || (isGroup && isGroupHovered)
+                                            : (isSelected || isGroupActive
                                                 ? activeItem 
                                                 : (containsSelection 
                                                     ? (isDark ? 'text-cyan-400' : 'text-cyan-600') + ` ${optionHover}`
@@ -193,26 +209,30 @@ export const LocalCustomDropdown = ({
                                             )
                                         }
                                     `}
-                                    onMouseEnter={(e) => isGroup ? handleMouseEnterGroup(label, e) : setHoveredGroup(null)}
+                                    onMouseEnter={(e) => {
+                                        if (isGroup) handleMouseEnterGroup(label, e);
+                                        else if (!pinnedGroup) setHoveredGroup(null);
+                                    }}
                                     onMouseLeave={handleMouseLeave}
                                     onClick={(e) => { 
                                         e.stopPropagation(); 
                                         if (!isGroup && !isDisabled) { onChange(label); onClose(); }
-                                        // 移动端：点击分组项时显示二级菜单
-                                        if (isGroup) { setHoveredGroup(hoveredGroup === label ? null : label); }
+                                        // 绉诲姩绔細鐐瑰嚮鍒嗙粍椤规椂鏄剧ず浜岀骇鑿滃崟
+                                        if (isGroup) {
+                                            updateFlyoutTopForElement(e.currentTarget as HTMLElement);
+                                            setPinnedGroup((prev) => (prev === label ? null : label));
+                                            setHoveredGroup(label);
+                                        }
                                     }}
                                     onTouchEnd={(e) => {
                                         e.preventDefault();
                                         e.stopPropagation();
                                         if (!isGroup && !isDisabled) { onChange(label); onClose(); }
-                                        // 移动端：点击分组项时显示二级菜单
+                                        // 绉诲姩绔細鐐瑰嚮鍒嗙粍椤规椂鏄剧ず浜岀骇鑿滃崟
                                         if (isGroup) { 
-                                            if (listRef.current) {
-                                                const listRect = listRef.current.getBoundingClientRect();
-                                                const itemRect = e.currentTarget.getBoundingClientRect();
-                                                setFlyoutTop(itemRect.top - listRect.top);
-                                            }
-                                            setHoveredGroup(hoveredGroup === label ? null : label); 
+                                            updateFlyoutTopForElement(e.currentTarget as HTMLElement);
+                                            setPinnedGroup((prev) => (prev === label ? null : label));
+                                            setHoveredGroup(label); 
                                         }
                                     }}
                                 >
@@ -224,12 +244,12 @@ export const LocalCustomDropdown = ({
                                         <span className="whitespace-nowrap pr-2">{label}</span>
                                     </div>
                                     {isSelected && <Icons.Check size={10} className="text-cyan-400 shrink-0 ml-2" />}
-                                    {isGroup && <Icons.ChevronRight size={10} className={`shrink-0 ml-2 ${isGroupHovered ? 'text-cyan-400' : (isDark ? 'text-zinc-600' : 'text-gray-300')}`} />}
+                                    {isGroup && <Icons.ChevronRight size={10} className={`shrink-0 ml-2 ${isGroupActive ? 'text-cyan-400' : (isDark ? 'text-zinc-600' : 'text-gray-300')}`} />}
                                 </div>
                             );
                         })}
                     </div>
-                    {hoveredGroup && activeGroupItems.length > 0 && (
+                    {activeFlyoutGroup && activeGroupItems.length > 0 && (
                         <div 
                             className={`absolute left-full ml-1.5 ${subMenuWidthClass} ${flyoutBg} border rounded-lg shadow-2xl py-1 z-[110] animate-in fade-in slide-in-from-left-2 duration-150 before:absolute before:-left-4 before:top-0 before:h-full before:w-4 before:bg-transparent`}
                             style={{ top: flyoutTop }}
@@ -480,3 +500,5 @@ export const LoadingOverlay = () => {
         </div>
     );
 };
+
+
