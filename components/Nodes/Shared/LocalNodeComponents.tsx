@@ -1,5 +1,5 @@
 ﻿
-import React, { useState, useEffect, useRef, memo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, memo } from 'react';
 import { Icons } from '../../Icons';
 import { NodeData } from '../../../types';
 import { BrandIcon } from '../../modelIcons';
@@ -299,11 +299,26 @@ export const LocalCustomDropdown = ({
 };
 
 export const LocalThumbnailItem = memo(({ src, index, isDark }: { src: string, index: number, isDark: boolean }) => {
+    const imgRef = useRef<HTMLImageElement>(null);
     const [loaded, setLoaded] = useState(false);
+    // Reveal cached images instantly (skip the fade-in) to avoid the perceived lag.
+    const [instant, setInstant] = useState(false);
+
+    // A cached image can already be `complete` before React attaches onLoad, so the
+    // load event is missed and the thumbnail would stay invisible. Detect that
+    // synchronously on mount (and on src change) and reveal it immediately.
+    useLayoutEffect(() => {
+        const img = imgRef.current;
+        if (img && img.complete && img.naturalWidth > 0) {
+            setInstant(true);
+            setLoaded(true);
+        }
+    }, [src]);
+
     return (
         <div className={`relative w-[48px] h-[48px] flex-shrink-0 border rounded-lg overflow-hidden shadow-sm group/thumb cursor-pointer hover:border-cyan-500/50 transition-colors ${isDark ? 'border-zinc-700 bg-black/40' : 'border-gray-300 bg-gray-100'}`}>
             <div className={`absolute inset-0 ${isDark ? 'bg-zinc-800/50' : 'bg-gray-200'}`} />
-            <img src={src} className="absolute inset-0 w-full h-full object-cover will-change-[clip-path]" draggable={false} decoding="async" loading="lazy" onLoad={() => setLoaded(true)} style={{ clipPath: loaded ? 'inset(0 0 0% 0)' : 'inset(0 0 100% 0)', opacity: loaded ? 1 : 0, transition: 'clip-path 0.8s ease-out, opacity 0.3s ease-in' }} />
+            <img ref={imgRef} src={src} className="absolute inset-0 w-full h-full object-cover will-change-[clip-path]" draggable={false} decoding="async" onLoad={() => setLoaded(true)} onError={() => setLoaded(true)} style={{ clipPath: loaded ? 'inset(0 0 0% 0)' : 'inset(0 0 100% 0)', opacity: loaded ? 1 : 0, transition: instant ? 'none' : 'clip-path 0.8s ease-out, opacity 0.3s ease-in' }} />
             <div className="absolute top-0 right-0 bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 rounded-bl z-10">{index + 1}</div>
         </div>
     );

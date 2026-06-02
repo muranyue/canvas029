@@ -6,6 +6,7 @@ import { Minimap } from './Minimap';
 import { GroupToolbar } from './GroupToolbar';
 import { ConnectionsLayer } from './ConnectionsLayer';
 import { Icons } from './Icons';
+import { ErrorBoundary } from './ErrorBoundary';
 
 function useStableCallback<T extends (...args: any[]) => any>(callback: T): T {
     const callbackRef = useRef(callback);
@@ -74,6 +75,24 @@ const CanvasNodeItem = React.memo(({
     handlePortMouseUp,
     scale,
 }: CanvasNodeItemProps) => (
+    <ErrorBoundary
+        label={`Node:${node.id}`}
+        resetKeys={[node]}
+        fallback={(error, reset) => (
+            <div
+                className={`absolute rounded-xl border-2 border-red-500/60 flex flex-col p-3 overflow-hidden ${isDark ? 'bg-[#1A1D21] text-red-300' : 'bg-white text-red-600'}`}
+                style={{ left: node.x, top: node.y, width: node.width, height: node.height, zIndex: 100 }}
+                onMouseDown={(e) => e.stopPropagation()}
+            >
+                <div className="text-xs font-semibold mb-1">节点渲染出错</div>
+                <div className="text-[10px] opacity-70 mb-2 flex-1 overflow-auto whitespace-pre-wrap break-words">{error.message}</div>
+                <div className="flex gap-1.5">
+                    <button onClick={reset} className="px-2 py-1 rounded text-[11px] font-medium bg-cyan-600 hover:bg-cyan-500 text-white">重试</button>
+                    <button onClick={() => deleteNode(node.id)} className={`px-2 py-1 rounded text-[11px] font-medium border ${isDark ? 'border-zinc-600 hover:bg-zinc-800 text-gray-300' : 'border-gray-300 hover:bg-gray-100 text-gray-700'}`}>删除节点</button>
+                </div>
+            </div>
+        )}
+    >
     <BaseNode
         data={node}
         selected={selected}
@@ -107,6 +126,7 @@ const CanvasNodeItem = React.memo(({
             isSelecting={isSelecting}
         />
     </BaseNode>
+    </ErrorBoundary>
 ), (prev, next) => {
     return prev.node === next.node &&
         prev.selected === next.selected &&

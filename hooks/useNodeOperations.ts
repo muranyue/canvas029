@@ -463,7 +463,6 @@ export const useNodeOperations = ({
 
         setNodes(prevNodes => {
             const selected = prevNodes.filter(n => selectedNodeIds.has(n.id));
-            const unselected = prevNodes.filter(n => !selectedNodeIds.has(n.id));
             const updatedNodes = selected.map(n => ({ ...n })); 
 
             const isVerticalAlign = direction === 'UP' || direction === 'DOWN';
@@ -541,7 +540,11 @@ export const useNodeOperations = ({
                 }
             });
 
-            return [...unselected, ...updatedNodes];
+            // Preserve the original array order (only swap in the repositioned selected
+            // nodes). Reordering would churn node order/z-index and force React to move
+            // many DOM elements, causing the alignment stutter.
+            const updatedById = new Map(updatedNodes.map(n => [n.id, n]));
+            return prevNodes.map(n => updatedById.get(n.id) ?? n);
         });
     }, [selectedNodeIds, setNodes]);
 

@@ -8,6 +8,7 @@ import { QuickAddMenu } from './components/QuickAddMenu';
 import { NewWorkflowDialog } from './components/NewWorkflowDialog';
 import { PreviewModal } from './components/PreviewModal';
 import { CanvasArea } from './components/CanvasArea';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { Sd2AssetLibraryModal } from './components/Sd2AssetLibraryModal';
 import {
     useCanvasState,
@@ -249,6 +250,22 @@ const CanvasWithSidebar: React.FC = () => {
             <input type="file" ref={assetInputRef} hidden accept="image/*" onChange={handlers.handleImportAsset} />
             <input type="file" ref={replaceImageRef} hidden accept="image/*" onChange={handlers.handleReplaceImage} />
 
+            <ErrorBoundary
+                label="Canvas"
+                fallback={(error, reset) => (
+                    <div className={`flex-1 flex items-center justify-center p-8 ${isDark ? 'bg-[#0B0C0E]' : 'bg-gray-50'}`}>
+                        <div className={`max-w-md w-full rounded-2xl border p-6 shadow-xl ${isDark ? 'bg-[#1A1D21] border-zinc-700 text-gray-200' : 'bg-white border-gray-200 text-gray-800'}`}>
+                            <h2 className="text-lg font-semibold mb-1">画布渲染出错</h2>
+                            <p className="text-sm opacity-70 mb-3">画布遇到意外错误。你的工作已自动保存，可尝试恢复或刷新页面。</p>
+                            <pre className={`text-xs rounded-lg p-3 mb-4 overflow-auto max-h-32 whitespace-pre-wrap break-words ${isDark ? 'bg-black/40 text-red-300' : 'bg-red-50 text-red-600'}`}>{error.message}</pre>
+                            <div className="flex gap-2">
+                                <button onClick={reset} className="px-4 py-2 rounded-lg text-sm font-medium transition-colors bg-cyan-600 hover:bg-cyan-500 text-white">重试</button>
+                                <button onClick={() => window.location.reload()} className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors border ${isDark ? 'border-zinc-700 hover:bg-zinc-800 text-gray-300' : 'border-gray-300 hover:bg-gray-100 text-gray-700'}`}>刷新页面</button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+            >
             <CanvasArea
                 containerRef={containerRef}
                 connectionStartRef={connectionStartRef}
@@ -314,6 +331,7 @@ const CanvasWithSidebar: React.FC = () => {
                 setShowMinimap={canvasState.setShowMinimap}
                 handleNavigate={handlers.handleNavigate}
             />
+            </ErrorBoundary>
 
             {/* Overlays */}
             {contextMenu && (

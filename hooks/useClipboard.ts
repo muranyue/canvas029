@@ -33,9 +33,7 @@ export const useClipboard = ({
         if (selectedNodeIds.size === 0) return;
         
         const selectedNodes = nodes.filter(n => selectedNodeIds.has(n.id));
-        const selectedConnections = connections.filter(c => 
-            selectedNodeIds.has(c.sourceId) && selectedNodeIds.has(c.targetId)
-        );
+        const selectedConnections = connections.filter(c => selectedNodeIds.has(c.targetId));
         
         setInternalClipboard({ nodes: selectedNodes, connections: selectedConnections });
     }, [nodes, connections, selectedNodeIds]);
@@ -69,16 +67,27 @@ export const useClipboard = ({
             });
         });
 
-        const newConnections: Connection[] = clipboardConnections.map(c => ({
-            id: generateId(),
-            sourceId: idMap.get(c.sourceId)!,
-            targetId: idMap.get(c.targetId)!
-        }));
+        const existingNodeIds = new Set(nodes.map(node => node.id));
+        const newConnections: Connection[] = clipboardConnections.flatMap(c => {
+            const targetId = idMap.get(c.targetId);
+            if (!targetId) return [];
+
+            const sourceId = idMap.get(c.sourceId) ?? c.sourceId;
+            if (!idMap.has(c.sourceId) && !existingNodeIds.has(sourceId)) {
+                return [];
+            }
+
+            return [{
+                id: generateId(),
+                sourceId,
+                targetId,
+            }];
+        });
 
         setNodes(prev => [...prev, ...newNodes]);
         setConnections(prev => [...prev, ...newConnections]);
         setSelectedNodeIds(new Set(newNodes.map(n => n.id)));
-    }, [internalClipboard, setNodes, setConnections, setSelectedNodeIds]);
+    }, [internalClipboard, nodes, setNodes, setConnections, setSelectedNodeIds]);
 
     const copyImageToClipboard = useCallback(async (nodeId: string) => {
         const node = nodes.find(n => n.id === nodeId);

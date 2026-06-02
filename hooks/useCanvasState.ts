@@ -607,6 +607,24 @@ export const useCanvasState = () => {
         }
     }, [clearScheduledHeavyPersist, dragMode, scheduleHeavyPersist]);
 
+    // Treat any user input as interaction activity so a pending heavy-persist gets
+    // rescheduled past the user's next click instead of firing during it (e.g. the
+    // ~240ms timer scheduled right after a keyboard align would otherwise run a
+    // synchronous JSON.stringify + localStorage.setItem burst that stalls the
+    // following click). Only state-mutating actions used to bump this timestamp,
+    // so plain interactions like keyboard shortcuts and clicks didn't push it.
+    useEffect(() => {
+        const handler = () => markInteractionActivity();
+        window.addEventListener('mousedown', handler, { passive: true });
+        window.addEventListener('touchstart', handler, { passive: true });
+        window.addEventListener('keydown', handler);
+        return () => {
+            window.removeEventListener('mousedown', handler);
+            window.removeEventListener('touchstart', handler);
+            window.removeEventListener('keydown', handler);
+        };
+    }, [markInteractionActivity]);
+
     // Heavy persistence effect (nodes/connections/media/config)
     useEffect(() => {
         if (!isStorageHydrated) return;
