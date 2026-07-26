@@ -13,8 +13,25 @@ interface PersistedCanvasSnapshot {
 const CANVAS_DB_NAME = 'canvas_state_db';
 const CANVAS_DB_VERSION = 1;
 const CANVAS_STORE_NAME = 'snapshots';
+// Legacy single-record key: one blob holding the graph *and* every base64 media string.
+// Still read on load so existing canvases migrate, but no longer written.
 const CANVAS_SNAPSHOT_KEY = 'latest';
+// The graph (positions, sizes, options, connections) with media stripped out. Small, and
+// rewritten on every edit.
+const CANVAS_GRAPH_KEY = 'latest_graph';
+// nodeId -> media fields. Large, but only rewritten when media actually changes.
+const CANVAS_MEDIA_KEY = 'latest_media';
 const CANVAS_UPDATED_AT_KEY = 'canvas_state_updated_at';
+
+// Media lives in node state as base64 `data:` URLs, so an IndexedDB write that carries it
+// structured-clones tens of megabytes on the main thread. Measured at ~31ms for a 23MB
+// canvas — two dropped frames, fired after every drag and every option change, which is
+// exactly when the next interaction lands. Splitting media into its own record means moving
+// a node or changing a model rewrites only the small graph record; the media record is
+// rewritten solely when an image/video is actually added, replaced, or removed.
+const MEDIA_FIELDS = ['imageSrc', 'originalImageSrc', 'videoSrc', 'outputArtifacts', 'outputOriginalArtifacts'] as const;
+type MediaField = typeof MEDIA_FIELDS[number];
+type NodeMedia = Partial<Pick<NodeData, MediaField>>;
 // Keep at least one off-screen node range preloaded, regardless of zoom level.
 const VIEWPORT_CULL_BUFFER_PX = 240;
 const MIN_PRELOAD_NODE_BUFFER_WORLD = 900;
@@ -58,6 +75,57 @@ const loadState = <T,>(key: string, fallback: T): T => {
         console.warn(`Failed to load ${key} from storage`, e);
         return fallback;
     }
+};
+
+// Pull the media fields off a node, returning the lightweight node plus its media (or null
+// when the node carries none). Field values are reused by reference, never copied.
+const splitNodeMedia = (node: NodeData): { light: NodeData; media: NodeMedia | null } => {
+    let media: NodeMedia | null = null;
+    let light: NodeData = node;
+
+    for (const field of MEDIA_FIELDS) {
+        if (node[field] === undefined) continue;
+        if (!media) {
+            media = {};
+            light = { ...node };
+        }
+        (media as any)[field] = node[field];
+        delete (light as any)[field];
+    }
+
+    return { light, media };
+};
+
+const mergeNodeMedia = (node: NodeData, media?: NodeMedia | null): NodeData =>
+    media ? { ...node, ...media } : node;
+
+// Media values keep their identity while unrelated fields change (updateNodeData spreads the
+// previous node, so untouched strings/arrays stay reference-equal), which makes a shallow
+// per-field reference scan a reliable and cheap "did media change" test.
+const isSameMediaMap = (a: Record<string, NodeMedia> | null, b: Record<string, NodeMedia>): boolean => {
+    if (!a) return false;
+    const aKeys = Object.keys(a);
+    if (aKeys.length !== Object.keys(b).length) return false;
+    for (const id of aKeys) {
+        const prev = a[id];
+        const next = b[id];
+        if (!next) return false;
+        for (const field of MEDIA_FIELDS) {
+            if (prev[field] !== next[field]) return false;
+        }
+    }
+    return true;
+};
+
+const buildMediaMap = (...nodeLists: NodeData[][]): Record<string, NodeMedia> => {
+    const map: Record<string, NodeMedia> = {};
+    for (const list of nodeLists) {
+        for (const node of list) {
+            const { media } = splitNodeMedia(node);
+            if (media) map[node.id] = media;
+        }
+    }
+    return map;
 };
 
 const isBlobUrl = (url?: string): boolean => !!url && url.startsWith('blob:');
@@ -124,14 +192,31 @@ const getCanvasDb = (): Promise<IDBDatabase | null> => {
     return canvasDbPromise;
 };
 
-const saveSnapshotToIndexedDb = async (snapshot: PersistedCanvasSnapshot): Promise<void> => {
+// `media` is written only when it is supplied; passing null means "media is unchanged, leave
+// the existing record alone", which is the common case for drags and option edits.
+const saveSnapshotToIndexedDb = async (
+    snapshot: PersistedCanvasSnapshot,
+    media: Record<string, NodeMedia> | null,
+): Promise<void> => {
     const db = await getCanvasDb();
     if (!db) return;
+
+    const graphSnapshot: PersistedCanvasSnapshot = {
+        ...snapshot,
+        nodes: snapshot.nodes.map((node) => splitNodeMedia(node).light),
+        deletedNodes: snapshot.deletedNodes.map((node) => splitNodeMedia(node).light),
+    };
 
     await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(CANVAS_STORE_NAME, 'readwrite');
         const store = tx.objectStore(CANVAS_STORE_NAME);
-        store.put(snapshot, CANVAS_SNAPSHOT_KEY);
+        store.put(graphSnapshot, CANVAS_GRAPH_KEY);
+        if (media) {
+            store.put(media, CANVAS_MEDIA_KEY);
+            // Once graph+media are both stored, the legacy combined record is redundant and
+            // would otherwise keep a stale multi-megabyte copy around forever.
+            store.delete(CANVAS_SNAPSHOT_KEY);
+        }
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
         tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
@@ -145,17 +230,29 @@ const loadSnapshotFromIndexedDb = async (): Promise<PersistedCanvasSnapshot | nu
     return new Promise<PersistedCanvasSnapshot | null>((resolve, reject) => {
         const tx = db.transaction(CANVAS_STORE_NAME, 'readonly');
         const store = tx.objectStore(CANVAS_STORE_NAME);
-        const request = store.get(CANVAS_SNAPSHOT_KEY);
+        const graphReq = store.get(CANVAS_GRAPH_KEY);
+        const mediaReq = store.get(CANVAS_MEDIA_KEY);
+        const legacyReq = store.get(CANVAS_SNAPSHOT_KEY);
 
-        request.onsuccess = () => {
-            const result = request.result;
-            if (!result || typeof result !== 'object') {
-                resolve(null);
+        tx.oncomplete = () => {
+            const graph = graphReq.result;
+            if (graph && typeof graph === 'object') {
+                const media = (mediaReq.result || {}) as Record<string, NodeMedia>;
+                const snapshot = graph as PersistedCanvasSnapshot;
+                resolve({
+                    ...snapshot,
+                    nodes: (snapshot.nodes || []).map((node) => mergeNodeMedia(node, media[node.id])),
+                    deletedNodes: (snapshot.deletedNodes || []).map((node) => mergeNodeMedia(node, media[node.id])),
+                });
                 return;
             }
-            resolve(result as PersistedCanvasSnapshot);
+
+            // Canvas saved before the split — read the legacy combined record as-is.
+            const legacy = legacyReq.result;
+            resolve(legacy && typeof legacy === 'object' ? (legacy as PersistedCanvasSnapshot) : null);
         };
-        request.onerror = () => reject(request.error || new Error('IndexedDB read failed'));
+        tx.onerror = () => reject(tx.error || new Error('IndexedDB read failed'));
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB read aborted'));
     });
 };
 
@@ -336,6 +433,9 @@ export const useCanvasState = () => {
     const [isStorageHydrated, setIsStorageHydrated] = useState(false);
     const isStorageHydratedRef = useRef(false);
     const indexedDbSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
+    // Baseline of what the media record currently holds, so a persist can tell whether the
+    // expensive media write is needed at all. Null means "unknown" and forces a write.
+    const lastPersistedMediaRef = useRef<Record<string, NodeMedia> | null>(null);
 
     // Selection state
     const [selectedNodeIds, setSelectedNodeIds] = useState<Set<string>>(new Set());
@@ -519,10 +619,18 @@ export const useCanvasState = () => {
             }
         }
 
+        const mediaMap = buildMediaMap(snapshot.nodes, snapshot.deletedNodes);
+        const mediaChanged = !isSameMediaMap(lastPersistedMediaRef.current, mediaMap);
+        const mediaToWrite = mediaChanged ? mediaMap : null;
+        if (mediaChanged) lastPersistedMediaRef.current = mediaMap;
+
         indexedDbSaveQueueRef.current = indexedDbSaveQueueRef.current
             .catch(() => undefined)
-            .then(() => saveSnapshotToIndexedDb(snapshot))
+            .then(() => saveSnapshotToIndexedDb(snapshot, mediaToWrite))
             .catch((e) => {
+                // The in-memory baseline assumed the write landed; drop it so the next
+                // persist re-writes media rather than silently skipping it forever.
+                if (mediaChanged) lastPersistedMediaRef.current = null;
                 console.warn('Failed to persist canvas state to IndexedDB', e);
             });
     }, [nodes, connections, transform, canvasBg, deletedNodes]);
