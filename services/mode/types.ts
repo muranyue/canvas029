@@ -37,6 +37,7 @@ export interface ImageModelRules {
     ratios: string[];
     supportsEdit?: boolean;
     hasPromptExtend?: boolean;
+    qualityOptions?: string[];
 }
 
 export interface VideoModelRules {

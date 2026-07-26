@@ -1,3 +1,7 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
 /* ===========================================
    Desktop & Mobile Compatibility Styles
    桌面端和移动端兼容性样式

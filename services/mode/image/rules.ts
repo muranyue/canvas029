@@ -2,7 +2,7 @@
 import { ImageModelRules } from "../types";
 
 const DEFAULT_RATIOS = ['1:1', '3:4', '4:3', '9:16', '16:9'];
-const GPT_IMAGE_2_RATIOS = ['1:1', '3:4', '4:3', '16:9', '9:16'];
+const GPT_IMAGE_2_RATIOS = ['1:1', '3:4', '4:3', '16:9', '9:16', '21:9'];
 const GPT_IMAGE_2_SIZE_MAP: Record<string, Record<string, string>> = {
     '1k': {
         '1:1': '1024x1024',
@@ -10,6 +10,7 @@ const GPT_IMAGE_2_SIZE_MAP: Record<string, Record<string, string>> = {
         '4:3': '1280x960',
         '16:9': '1280x720',
         '9:16': '720x1280',
+        '21:9': '1792x768',
     },
     '2k': {
         '1:1': '2048x2048',
@@ -17,6 +18,7 @@ const GPT_IMAGE_2_SIZE_MAP: Record<string, Record<string, string>> = {
         '4:3': '2560x1920',
         '16:9': '2560x1440',
         '9:16': '1440x2560',
+        '21:9': '2688x1152',
     },
     '4k': {
         '1:1': '2880x2880',
@@ -24,6 +26,7 @@ const GPT_IMAGE_2_SIZE_MAP: Record<string, Record<string, string>> = {
         '4:3': '3264x2448',
         '16:9': '3840x2160',
         '9:16': '2160x3840',
+        '21:9': '3808x1632',
     },
 };
 
@@ -36,7 +39,7 @@ export const IMAGE_MODEL_CAPABILITIES: Record<string, ImageModelRules> = {
     'Jmeng 4.5': { resolutions: ['2k', '4k'], ratios: DEFAULT_RATIOS },
     'Jmeng 4': { resolutions: ['2k', '4k'], ratios: DEFAULT_RATIOS },
     'Midjourney': { resolutions: ['1k'], ratios: DEFAULT_RATIOS },
-    'GPT Image 2': { resolutions: ['1k', '2k', '4k'], ratios: GPT_IMAGE_2_RATIOS, supportsEdit: true },
+    'GPT Image 2': { resolutions: ['1k', '2k', '4k'], ratios: GPT_IMAGE_2_RATIOS, supportsEdit: true, qualityOptions: ['low', 'medium', 'high'] },
     'Zimage': { resolutions: ['1k'], ratios: DEFAULT_RATIOS, hasPromptExtend: true },
     'Qwenedit': { resolutions: ['1k'], ratios: DEFAULT_RATIOS }
 };

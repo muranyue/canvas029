@@ -15,6 +15,8 @@ const normalizePromptInput = (value: string): string =>
         .replace(/\u200B/g, '')
         .replace(/\u00A0/g, ' ');
 
+const GPT_IMAGE_2_QUALITY_OPTIONS = ['low', 'medium', 'high'];
+
 // 使用纯 Selection/Range API 的 ContentEditablePromptInput - 不依赖 execCommand
 const ContentEditablePromptInput = React.forwardRef<PromptInputHandle, {
     value: string;
@@ -324,6 +326,7 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
         model: data.model,
         aspectRatio: data.aspectRatio,
         resolution: data.resolution,
+        quality: data.quality,
         count: data.count,
         promptOptimize: data.promptOptimize,
     });
@@ -375,10 +378,11 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
             model: data.model,
             aspectRatio: data.aspectRatio,
             resolution: data.resolution,
+            quality: data.quality,
             count: data.count,
             promptOptimize: data.promptOptimize,
         };
-    }, [data.prompt, data.model, data.aspectRatio, data.resolution, data.count, data.promptOptimize]);
+    }, [data.prompt, data.model, data.aspectRatio, data.resolution, data.quality, data.count, data.promptOptimize]);
 
     useEffect(() => {
         promptDraftRef.current = promptDraft;
@@ -421,7 +425,9 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
     const rules = handler.rules;
     const supportedResolutions = rules.resolutions || ['1k'];
     const supportedRatios = rules.ratios || ['1:1', '16:9'];
+    const qualityOptions = rules.qualityOptions || [];
     const canOptimize = !!rules.hasPromptExtend;
+    const isGptImage2 = currentModel === 'GPT Image 2';
 
     const handleRatioChange = (ratio: string) => {
         const currentShort = Math.min(data.width, data.height);
@@ -453,7 +459,14 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
     useEffect(() => { 
         if (data.aspectRatio && !supportedRatios.includes(data.aspectRatio)) applyImmediateNodeUpdates({ aspectRatio: '1:1' }); 
         if (data.resolution && !supportedResolutions.includes(data.resolution)) applyImmediateNodeUpdates({ resolution: supportedResolutions[0] });
-    }, [data.model, data.aspectRatio, data.resolution, applyImmediateNodeUpdates, supportedRatios, supportedResolutions]);
+        if (isGptImage2) {
+            if (!data.quality || !qualityOptions.includes(data.quality)) {
+                applyImmediateNodeUpdates({ quality: 'medium' });
+            }
+        } else if (data.quality) {
+            applyImmediateNodeUpdates({ quality: undefined });
+        }
+    }, [data.model, data.aspectRatio, data.resolution, data.quality, applyImmediateNodeUpdates, supportedRatios, supportedResolutions, isGptImage2, qualityOptions]);
 
     const containerBg = isDark ? 'bg-[#18181B]' : 'bg-white';
     const containerBorder = selected ? 'border-cyan-500 shadow-[0_0_0_1px_rgba(6,182,212,1)]' : (isDark ? 'border-zinc-800' : 'border-gray-200');
@@ -489,7 +502,7 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
         </div>
 
         {isSelectedAndStable && showControls && (
-            <div className="absolute top-full left-1/2 -translate-x-1/2 w-full min-w-[450px] pt-3 z-[70] pointer-events-auto" onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()} data-interactive="true">
+            <div className="absolute top-full left-1/2 -translate-x-1/2 w-full min-w-[560px] max-w-[calc(100vw-20px)] pt-3 z-[70] pointer-events-auto" onMouseDown={(e) => { if (e.button !== 1) e.stopPropagation(); }} onTouchStart={(e) => e.stopPropagation()} data-interactive="true">
                  {inputs.length > 0 && <LocalInputThumbnails inputs={inputs} ready={deferredInputs} isDark={isDark} />}
                  <div className={`${controlPanelBg} rounded-2xl p-3 shadow-2xl flex flex-col gap-3 border`}>
                       <div className="flex flex-col" data-interactive="true">
@@ -551,6 +564,9 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
                           <div className="flex items-center gap-1" data-interactive="true">
                               <LocalCustomDropdown icon={Icons.Crop} options={supportedRatios} value={data.aspectRatio || '1:1'} onChange={handleRatioChange} isOpen={activeDropdown === 'ratio'} onToggle={() => setActiveDropdown(activeDropdown === 'ratio' ? null : 'ratio')} onClose={() => setActiveDropdown(null)} isDark={isDark} />
                               <LocalCustomDropdown icon={Icons.Monitor} options={supportedResolutions} value={data.resolution || '1k'} onChange={(val: any) => applyImmediateNodeUpdates({ resolution: val })} isOpen={activeDropdown === 'res'} onToggle={() => setActiveDropdown(activeDropdown === 'res' ? null : 'res')} onClose={() => setActiveDropdown(null)} disabledOptions={['1k', '2k', '4k'].filter(r => !supportedResolutions.includes(r))} isDark={isDark} />
+                              {isGptImage2 && qualityOptions.length > 0 && (
+                                  <LocalCustomDropdown icon={Icons.Sliders} options={qualityOptions} value={data.quality || 'medium'} onChange={(val: any) => applyImmediateNodeUpdates({ quality: val })} isOpen={activeDropdown === 'quality'} onToggle={() => setActiveDropdown(activeDropdown === 'quality' ? null : 'quality')} onClose={() => setActiveDropdown(null)} isDark={isDark} />
+                              )}
                               <LocalCustomDropdown icon={Icons.Layers} options={[1, 2, 3, 4]} value={data.count || 1} onChange={(val: any) => applyImmediateNodeUpdates({ count: val })} isOpen={activeDropdown === 'count'} onToggle={() => setActiveDropdown(activeDropdown === 'count' ? null : 'count')} onClose={() => setActiveDropdown(null)} isDark={isDark} />
                               
                               <button 

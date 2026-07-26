@@ -6,6 +6,12 @@ import { BrandIcon } from '../../modelIcons';
 
 // --- Local Components (Extracted) ---
 
+const stopPropagationUnlessMiddleButton = (e: React.MouseEvent<HTMLElement>) => {
+    if (e.button !== 1) {
+        e.stopPropagation();
+    }
+};
+
 export const LocalEditableTitle: React.FC<{ title: string; onUpdate: (newTitle: string) => void, isDark?: boolean }> = ({ title, onUpdate, isDark = true }) => {
     const [isEditing, setIsEditing] = useState(false);
     const [editValue, setEditValue] = useState(title);
@@ -176,7 +182,7 @@ export const LocalCustomDropdown = ({
             </div>
 
             {isOpen && (
-                <div className={`absolute bottom-full mb-2 ${align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'} ${panelWidthClass} ${bgClass} border rounded-lg shadow-2xl py-1 z-[100] animate-in fade-in slide-in-from-bottom-2 duration-150 overflow-visible`} onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} data-interactive="true">
+                <div className={`absolute bottom-full mb-2 ${align === 'left' ? 'left-0' : align === 'right' ? 'right-0' : 'left-1/2 -translate-x-1/2'} ${panelWidthClass} ${bgClass} border rounded-lg shadow-2xl py-1 z-[100] animate-in fade-in slide-in-from-bottom-2 duration-150 overflow-visible`} onMouseDown={stopPropagationUnlessMiddleButton} onTouchStart={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()} data-interactive="true">
                     <div ref={listRef} className="max-h-[300px] overflow-y-auto custom-scrollbar p-1">
                         {options.map((opt: any) => {
                             const isGroup = typeof opt === 'object';

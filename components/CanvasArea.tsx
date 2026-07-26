@@ -184,6 +184,7 @@ interface CanvasAreaProps {
     setBulkConnectSourceIds: React.Dispatch<React.SetStateAction<Set<string> | null>>;
     getSelectionCenter: (transform: CanvasTransform) => { x: number; y: number } | null;
     // Canvas handlers
+    handleMouseDownCapture: (e: React.MouseEvent) => void;
     handleMouseDown: (e: React.MouseEvent) => void;
     handleMouseMove: (e: React.MouseEvent) => void;
     handleMouseUp: (e: React.MouseEvent) => void;
@@ -221,7 +222,7 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
     handleToolbarAction, handleUpload, deleteNode, setPreviewMedia, setSelectedConnectionId, setShowColorPicker,
     removeConnection, setShowMinimap,
     handleGroupSelection, handleUngroup, handleGroupColorChange, setBulkConnectSourceIds, getSelectionCenter,
-    handleMouseDown, handleMouseMove, handleMouseUp, handleWheel,
+    handleMouseDownCapture, handleMouseDown, handleMouseMove, handleMouseUp, handleWheel,
     handleCanvasContextMenu, handleCanvasDoubleClick, handleDragOver, handleDrop,
     handleTouchStart, handleTouchMove, handleTouchEnd,
     handleNodeMouseDown, handleNodeTouchStart, handleNodeTouchEnd, handleNodeClick,
@@ -303,6 +304,7 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
             ref={containerRef}
             className={`flex-1 relative overflow-hidden grid-pattern ${dragMode === 'PAN' ? 'cursor-grabbing' : 'cursor-grab'}`}
             style={{ backgroundColor: canvasBg, '--grid-color': isDark ? '#27272a' : '#E4E4E7' } as React.CSSProperties}
+            onMouseDownCapture={handleMouseDownCapture}
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
             onMouseUp={handleMouseUp}

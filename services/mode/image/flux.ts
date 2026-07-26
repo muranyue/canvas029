@@ -335,7 +335,8 @@ export const generateGptImage2 = async (
     prompt: string,
     size: string,
     inputImages: string[],
-    count: number = 1
+    count: number = 1,
+    quality?: string
 ): Promise<string[]> => {
     if (!config.key) {
         throw new Error("API Key missing. Please configure it in settings.");
@@ -355,6 +356,11 @@ export const generateGptImage2 = async (
             prompt,
             size: size || '1:1',
         };
+
+        const normalizedQuality = String(quality || '').trim().toLowerCase();
+        if (normalizedQuality === 'low' || normalizedQuality === 'medium' || normalizedQuality === 'high') {
+            payload.quality = normalizedQuality;
+        }
 
         if (normalizedInputImages.length > 0) {
             payload.image = normalizedInputImages;

@@ -234,6 +234,7 @@ export const useNodeOperations = ({
             model: dataOverride?.model || (type === NodeType.TEXT_TO_IMAGE ? 'BananaPro' : 
                    type === NodeType.TEXT_TO_VIDEO ? 'Sora2' : 'IMAGE'),
             resolution: dataOverride?.resolution || (type === NodeType.TEXT_TO_VIDEO ? '720p' : '1k'),
+            quality: dataOverride?.quality || (dataOverride?.model === 'GPT Image 2' ? 'medium' : undefined),
             size: dataOverride?.size,
             duration: dataOverride?.duration || (type === NodeType.TEXT_TO_VIDEO ? '5s' : undefined),
             count: 1,
@@ -284,7 +285,7 @@ export const useNodeOperations = ({
                 let results: string[] = [];
                 if (effectiveNode.type === NodeType.TEXT_TO_IMAGE) {
                     results = await generateImage(
-                        effectiveNode.prompt || '', effectiveNode.aspectRatio, effectiveNode.model, effectiveNode.resolution, effectiveNode.count || 1, inputSrcs 
+                        effectiveNode.prompt || '', effectiveNode.aspectRatio, effectiveNode.model, effectiveNode.resolution, effectiveNode.count || 1, inputSrcs, !!effectiveNode.promptOptimize, effectiveNode.quality
                     );
                 } else if (effectiveNode.type === NodeType.TEXT_TO_VIDEO) {
                     results = await generateVideo(

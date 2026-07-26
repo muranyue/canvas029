@@ -636,6 +636,19 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
         }
     }, [bulkConnectSourceIds, contextMenu, quickAddMenu, selectedConnectionId, showColorPicker, desktopPlatform, transform, spacePressed, setContextMenu, setQuickAddMenu, setSelectedConnectionId, setShowColorPicker, setBulkConnectSourceIds, setDragMode, setSelectionBox, setSelectedNodeIds, containerRef, dragStartRef, initialTransformRef, markInteractionActivity]);
 
+    const handleMouseDownCapture = useCallback((e: any) => {
+        if (e.button !== 1) return;
+        markInteractionActivity();
+        if (contextMenu) setContextMenu(null);
+        if (quickAddMenu) setQuickAddMenu(null);
+        if (selectedConnectionId) setSelectedConnectionId(null);
+        if (showColorPicker) setShowColorPicker(false);
+        setDragMode('PAN');
+        dragStartRef.current = { x: e.clientX, y: e.clientY };
+        initialTransformRef.current = { ...transform };
+        e.preventDefault();
+    }, [contextMenu, quickAddMenu, selectedConnectionId, showColorPicker, transform, setContextMenu, setQuickAddMenu, setSelectedConnectionId, setShowColorPicker, setDragMode, dragStartRef, initialTransformRef, markInteractionActivity]);
+
     const handleMouseMove = useCallback((e: any) => {
         if (dragMode !== 'NONE' || pendingNodeDragRef.current) {
             markInteractionActivity();
@@ -997,7 +1010,7 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
         // Touch
         handleTouchStart, handleTouchMove, handleTouchEnd,
         // Mouse
-        handleMouseDown, handleMouseMove, handleMouseUp, commitDraggedNodeReorder,
+        handleMouseDownCapture, handleMouseDown, handleMouseMove, handleMouseUp, commitDraggedNodeReorder,
         // Node
         handleNodeMouseDown, handleNodeTouchStart, handleNodeTouchEnd, handleNodeClick,
         handleNodeContextMenu, handleCanvasContextMenu, handleCanvasDoubleClick,

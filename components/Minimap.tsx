@@ -11,7 +11,7 @@ interface MinimapProps {
     onNavigate: (x: number, y: number) => void;
 }
 
-export const Minimap: React.FC<MinimapProps> = ({ nodes, transform, viewportSize, isDark, className, onNavigate }) => {
+const MinimapComponent: React.FC<MinimapProps> = ({ nodes, transform, viewportSize, isDark, className, onNavigate }) => {
     // Constants
     const MAP_WIDTH = 240;
     const MAP_HEIGHT = 160;
@@ -215,3 +215,31 @@ export const Minimap: React.FC<MinimapProps> = ({ nodes, transform, viewportSize
         </div>
     );
 };
+
+// The full (uncalled) `nodes` array gets a new reference on every canvas edit, including
+// metadata-only changes (model/prompt/etc.) that don't move or resize anything, and every
+// animation frame while dragging a node. The minimap only cares about position/size, so
+// comparing just those fields lets it skip its full bounds/layout recompute and re-render
+// for all edits that don't actually change the overview it draws.
+const nodesGeometryEqual = (a: NodeData[], b: NodeData[]): boolean => {
+    if (a === b) return true;
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        const na = a[i];
+        const nb = b[i];
+        if (na === nb) continue;
+        if (na.id !== nb.id || na.x !== nb.x || na.y !== nb.y || na.width !== nb.width || na.height !== nb.height) {
+            return false;
+        }
+    }
+    return true;
+};
+
+export const Minimap = React.memo(MinimapComponent, (prev, next) => {
+    if (prev.transform !== next.transform) return false;
+    if (prev.viewportSize.width !== next.viewportSize.width || prev.viewportSize.height !== next.viewportSize.height) return false;
+    if (prev.isDark !== next.isDark) return false;
+    if (prev.className !== next.className) return false;
+    if (prev.onNavigate !== next.onNavigate) return false;
+    return nodesGeometryEqual(prev.nodes, next.nodes);
+});

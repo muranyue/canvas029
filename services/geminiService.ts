@@ -31,7 +31,8 @@ export const generateImage = async (
     resolution: string = "1k", 
     count: number = 1,
     inputImages: string[] = [],
-    promptOptimize: boolean = false
+    promptOptimize: boolean = false,
+    quality?: string
 ): Promise<string[]> => {
   let handler = IMAGE_HANDLERS[modelName];
   
@@ -49,7 +50,7 @@ export const generateImage = async (
   const config = getModelConfig(modelName);
   
   try {
-      const result = await handler.generate(config, prompt, { aspectRatio, resolution, inputImages, count, promptOptimize });
+      const result = await handler.generate(config, prompt, { aspectRatio, resolution, inputImages, count, promptOptimize, quality });
       return Array.isArray(result) ? result : [result];
   } catch (e) {
     console.error(`Error generating image with ${modelName}`, e);

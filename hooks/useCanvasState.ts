@@ -44,6 +44,10 @@ interface ConnectionSpatialIndexData {
 }
 
 let canvasDbPromise: Promise<IDBDatabase | null> | null = null;
+// Null until the first open attempt settles. Persist decisions consult this to know whether
+// IndexedDB can be trusted to hold the full-fidelity snapshot; it is always resolved before
+// any persist runs, since persisting is gated on hydration having completed.
+let canvasDbAvailable: boolean | null = null;
 
 // Helper to load state safely
 const loadState = <T,>(key: string, fallback: T): T => {
@@ -90,6 +94,7 @@ const matchesConnectionBounds = (bounds: SpatialBounds | undefined, source: Node
 
 const getCanvasDb = (): Promise<IDBDatabase | null> => {
     if (typeof window === 'undefined' || !window.indexedDB) {
+        canvasDbAvailable = false;
         return Promise.resolve(null);
     }
 
@@ -104,9 +109,13 @@ const getCanvasDb = (): Promise<IDBDatabase | null> => {
                 }
             };
 
-            request.onsuccess = () => resolve(request.result);
+            request.onsuccess = () => {
+                canvasDbAvailable = true;
+                resolve(request.result);
+            };
             request.onerror = () => reject(request.error || new Error('Failed to open canvas IndexedDB'));
         }).catch((error) => {
+            canvasDbAvailable = false;
             console.warn('IndexedDB unavailable, fallback to localStorage only.', error);
             return null;
         });
@@ -469,22 +478,42 @@ export const useCanvasState = () => {
             updatedAt: Date.now(),
         };
 
-        try {
-            localStorage.setItem('canvas_nodes', JSON.stringify(snapshot.nodes));
+        // Generated/imported media lives in node state as base64 `data:` URLs, so serializing
+        // nodes verbatim means a multi-megabyte JSON.stringify plus a synchronous localStorage
+        // write on the main thread — after every option change and every drag, on a 240ms
+        // debounce. Worse, that payload routinely exceeds the ~5MB quota, so the write throws
+        // and the whole thing gets stringified a second time to produce the stripped fallback.
+        // IndexedDB stores the full-fidelity snapshot via structured clone (no JSON, no quota
+        // pressure), so when it is available localStorage only needs to carry the lightweight
+        // copy: it stays a fast write, and hydration already prefers the richer IndexedDB
+        // snapshot on load via its `indexedHasMoreMedia` check.
+        const writeLocalStorage = (nodesToWrite: NodeData[], deletedToWrite: NodeData[]) => {
+            localStorage.setItem('canvas_nodes', JSON.stringify(nodesToWrite));
             localStorage.setItem('canvas_connections', JSON.stringify(snapshot.connections));
             localStorage.setItem('canvas_transform', JSON.stringify(snapshot.transform));
             localStorage.setItem('canvas_bg', JSON.stringify(snapshot.canvasBg));
-            localStorage.setItem('canvas_deleted_nodes', JSON.stringify(snapshot.deletedNodes));
+            localStorage.setItem('canvas_deleted_nodes', JSON.stringify(deletedToWrite));
             localStorage.setItem(CANVAS_UPDATED_AT_KEY, JSON.stringify(snapshot.updatedAt));
+        };
+
+        try {
+            if (canvasDbAvailable === false) {
+                // No IndexedDB: localStorage is the only durable store, so keep media inline
+                // and fall back to the stripped copy only if the quota rejects it.
+                writeLocalStorage(snapshot.nodes, snapshot.deletedNodes);
+            } else {
+                writeLocalStorage(
+                    stripHeavyMediaForFallback(snapshot.nodes),
+                    stripHeavyMediaForFallback(snapshot.deletedNodes)
+                );
+            }
         } catch (e) {
             console.warn('Failed to persist canvas state', e);
             try {
-                localStorage.setItem('canvas_nodes', JSON.stringify(stripHeavyMediaForFallback(snapshot.nodes)));
-                localStorage.setItem('canvas_connections', JSON.stringify(snapshot.connections));
-                localStorage.setItem('canvas_transform', JSON.stringify(snapshot.transform));
-                localStorage.setItem('canvas_bg', JSON.stringify(snapshot.canvasBg));
-                localStorage.setItem('canvas_deleted_nodes', JSON.stringify(stripHeavyMediaForFallback(snapshot.deletedNodes)));
-                localStorage.setItem(CANVAS_UPDATED_AT_KEY, JSON.stringify(snapshot.updatedAt));
+                writeLocalStorage(
+                    stripHeavyMediaForFallback(snapshot.nodes),
+                    stripHeavyMediaForFallback(snapshot.deletedNodes)
+                );
             } catch (fallbackError) {
                 console.warn('Failed to persist lightweight canvas fallback', fallbackError);
             }

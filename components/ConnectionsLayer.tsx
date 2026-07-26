@@ -73,7 +73,7 @@ interface ConnectionsLayerProps {
     onRemoveConnection: (id: string) => void;
 }
 
-export const ConnectionsLayer: React.FC<ConnectionsLayerProps> = ({
+const ConnectionsLayerComponent: React.FC<ConnectionsLayerProps> = ({
     connections, nodeById, transform, selectedConnectionId, isDark,
     dragMode, connectionStartNodeId, tempConnection,
     onSelectConnection, onRemoveConnection,
@@ -259,3 +259,35 @@ export const ConnectionsLayer: React.FC<ConnectionsLayerProps> = ({
         </svg>
     );
 };
+
+// Every path here is derived purely from its two endpoint nodes' x/y/width/height, so that
+// geometry — not the `nodeById` map identity — is what decides whether this layer must redraw.
+// `nodeById` is rebuilt into a new Map on *every* nodes-array change, including metadata-only
+// edits (model/prompt/title) that move nothing, and the `connections` array alone is not a
+// usable signal either: in FULL render mode it is the raw state array, whose reference does not
+// change when a node moves. Comparing endpoint geometry keeps lines glued to nodes during a
+// drag while still skipping the full bezier recompute for edits that change no position.
+const sameNodeGeometry = (a?: NodeData, b?: NodeData): boolean => {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+};
+
+export const ConnectionsLayer = React.memo(ConnectionsLayerComponent, (prev, next) => {
+    if (prev.connections !== next.connections) return false;
+    if (prev.transform !== next.transform) return false;
+    if (prev.selectedConnectionId !== next.selectedConnectionId) return false;
+    if (prev.isDark !== next.isDark) return false;
+    if (prev.dragMode !== next.dragMode) return false;
+    if (prev.connectionStartNodeId !== next.connectionStartNodeId) return false;
+    if (prev.tempConnection !== next.tempConnection) return false;
+    if (prev.onSelectConnection !== next.onSelectConnection) return false;
+    if (prev.onRemoveConnection !== next.onRemoveConnection) return false;
+
+    if (prev.nodeById === next.nodeById) return true;
+    for (const conn of next.connections) {
+        if (!sameNodeGeometry(prev.nodeById.get(conn.sourceId), next.nodeById.get(conn.sourceId))) return false;
+        if (!sameNodeGeometry(prev.nodeById.get(conn.targetId), next.nodeById.get(conn.targetId))) return false;
+    }
+    return true;
+});

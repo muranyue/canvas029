@@ -8,7 +8,7 @@ import { calculateImageSize } from "./rules";
 const BASE_RATIOS = ['1:1', '3:4', '4:3', '9:16', '16:9'];
 const EXTENDED_RATIOS = ['1:1', '3:4', '4:3', '9:16', '16:9', '21:9', '9:21'];
 const BANANA2_RATIOS = [...EXTENDED_RATIOS, '1:4', '4:1', '1:8', '8:1'];
-const GPT_IMAGE_2_RATIOS = ['1:1', '3:4', '4:3', '16:9', '9:16'];
+const GPT_IMAGE_2_RATIOS = ['1:1', '3:4', '4:3', '16:9', '9:16', '21:9'];
 
 // --- Model Specific Implementations ---
 
@@ -76,10 +76,10 @@ export const MJHandler = {
 };
 
 export const GPTImage2Handler = {
-    rules: { resolutions: ['1k', '2k', '4k'], ratios: GPT_IMAGE_2_RATIOS, supportsEdit: true },
+    rules: { resolutions: ['1k', '2k', '4k'], ratios: GPT_IMAGE_2_RATIOS, supportsEdit: true, qualityOptions: ['low', 'medium', 'high'] },
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
         const size = calculateImageSize(params.aspectRatio, params.resolution || '1k', 'GPT Image 2');
-        return await generateGptImage2(cfg, prompt, size, params.inputImages || [], params.count || 1);
+        return await generateGptImage2(cfg, prompt, size, params.inputImages || [], params.count || 1, params.quality);
     }
 };
 

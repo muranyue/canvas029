@@ -305,6 +305,7 @@ const CanvasWithSidebar: React.FC = () => {
                 handleGroupColorChange={handleGroupColorChange}
                 setBulkConnectSourceIds={setBulkConnectSourceIds}
                 getSelectionCenter={getSelectionCenter}
+                handleMouseDownCapture={handlers.handleMouseDownCapture}
                 handleMouseDown={handlers.handleMouseDown}
                 handleMouseMove={handlers.handleMouseMove}
                 handleMouseUp={handlers.handleMouseUp}
