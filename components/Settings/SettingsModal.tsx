@@ -27,7 +27,7 @@ const getProvider = (key: string, name: string): string => {
     if (lowerName.includes('vidu') || lowerKey.includes('vidu') || lowerKey.includes('q2-')) return 'Vidu';
 
     // MiniMax (Hailuo)
-    if (lowerKey.includes('hailuo') || lowerKey.includes('minimax') || lowerKey.includes('海螺') || lowerName.includes('hailuo') || lowerName.includes('minimax')) return 'MiniMax';
+    if (lowerKey.includes('hailuo') || lowerKey.includes('minimax') || lowerKey.includes('minmax') || lowerKey.includes('海螺') || lowerName.includes('hailuo') || lowerName.includes('minimax') || lowerName.includes('minmax')) return 'MiniMax';
     
     // Kling AI
     if (lowerKey.includes('kling') || lowerKey.includes('可灵') || lowerName.includes('kling')) return 'Kling AI';

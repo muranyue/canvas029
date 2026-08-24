@@ -1,7 +1,7 @@
 
 import { VideoModelRules, ModelConfig } from "../types";
 import { generateGenericVideo, generateVeo3Video, generateGrokVideo, generateSoraVideo } from "./veo";
-import { generateMinimaxVideo } from "./minimax";
+import { generateMinimaxH3Video, generateMinimaxVideo } from "./minimax";
 import { generateSeedanceVideo } from "./seedance";
 import { generateKlingO1Video, generateKlingStandardVideo } from "./kling";
 import { generateAlibailianVideo } from "./alibailian";
@@ -73,6 +73,28 @@ export const HailuoHandler = {
     rules: { resolutions: ['768p', '1080p'], durations: ['6s'], ratios: ['16:9', '9:16', '1:1'], maxInputImages: 2, hasPromptExtend: true },
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
         return await generateMinimaxVideo(cfg, prompt, params.aspectRatio, params.inputImages, params.isStartEndMode, params.promptOptimize);
+    }
+};
+
+const MINMAX_H3_DURATIONS = ['3s', '4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s'];
+
+export const MinmaxH3Handler = {
+    rules: { resolutions: ['768p'], durations: MINMAX_H3_DURATIONS, ratios: ['16:9', '9:16'], maxInputImages: 9 },
+    generate: async (cfg: ModelConfig, prompt: string, params: any) => {
+        const mediaInputs = Array.isArray(params.inputMedia)
+            ? params.inputMedia
+            : (Array.isArray(params.inputImages)
+                ? params.inputImages.map((src: string) => ({ src, isVideo: false }))
+                : []);
+        return await generateMinimaxH3Video(
+            cfg,
+            prompt,
+            params.aspectRatio,
+            params.duration,
+            mediaInputs,
+            !!params.isStartEndMode,
+            !!params.isReferenceMode
+        );
     }
 };
 
@@ -215,6 +237,7 @@ export const VIDEO_HANDLERS: Record<string, any> = {
     'omni-flash': VeoOmniFlashHandler,
     'Hailuo 2.0': HailuoHandler,
     'Hailuo 2.3': HailuoHandler,
+    'Minmax H3': MinmaxH3Handler,
     
     // Kling O1
     'Kling O1 Std': KlingO1StdHandler,

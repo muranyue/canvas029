@@ -77,6 +77,15 @@ export const MODEL_REGISTRY: Record<string, ModelDef> = {
       defaultQueryEndpoint: '/v1/query/video_generation',
       defaultDownloadEndpoint: '/v1/files/retrieve'
   },
+  'Minmax H3': {
+      id: 'minimax-h3',
+      name: 'Minmax H3',
+      type: 'VIDEO_GEN_MINIMAX',
+      category: 'VIDEO',
+      defaultBaseUrl: 'https://autodl.art',
+      defaultEndpoint: '/api/v1/comfyui/comfyui_workflow/minimax_h3_lightx2v_no_pic',
+      defaultQueryEndpoint: '/api/v1/comfyui/comfyui_workflow/result/{task_id}'
+  },
   
   // Kling O1 Split
   'Kling O1 Std': { id: 'kling-omni-video', name: 'Kling O1 Std', type: 'KLING_OMNI', category: 'VIDEO', defaultEndpoint: '/kling/v1/videos/omni-video' },

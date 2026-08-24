@@ -46,7 +46,7 @@ const resolveModelIconSlug = (name: string): string | null => {
     if (lower.includes('grok') || lower.includes('xai')) return 'xai';
     if (lower.includes('jmeng') || lower.includes('jimeng') || lower.includes('seedance') || lower.includes('seedream') || lower.includes('doubao') || lower.includes('sd 2.0')) return 'bytedance';
     if (lower.includes('kling')) return 'kling';
-    if (lower.includes('hailuo') || lower.includes('minimax')) return 'minimax';
+    if (lower.includes('hailuo') || lower.includes('minimax') || lower.includes('minmax')) return 'minimax';
     if (lower.includes('vidu')) return 'vidu';
     if (lower.includes('wan') || lower.includes('qwen') || lower.includes('zimage')) return 'qwen';
     if (lower.includes('flux') || lower.includes('silicon')) return 'siliconcloud';

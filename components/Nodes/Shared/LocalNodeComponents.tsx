@@ -1,7 +1,7 @@
 ﻿
 import React, { useState, useEffect, useLayoutEffect, useRef, memo } from 'react';
 import { Icons } from '../../Icons';
-import { NodeData } from '../../../types';
+import { NodeData, NodeInputMedia } from '../../../types';
 import { BrandIcon } from '../../modelIcons';
 
 // --- Local Components (Extracted) ---
@@ -330,12 +330,21 @@ export const LocalThumbnailItem = memo(({ src, index, isDark }: { src: string, i
     );
 });
 
-export const LocalInputThumbnails = memo(({ inputs, ready, isDark }: { inputs: { src: string, isVideo: boolean }[], ready: boolean, isDark: boolean }) => {
+export const LocalInputThumbnails = memo(({ inputs, ready, isDark }: { inputs: NodeInputMedia[], ready: boolean, isDark: boolean }) => {
     if (!inputs || inputs.length === 0) return null;
+
+    const getInputKind = (input: NodeInputMedia): 'audio' | 'video' | 'image' =>
+        input.isAudio ? 'audio' : input.isVideo ? 'video' : 'image';
+
     return (
        <div className="flex justify-center gap-2 pb-2 overflow-x-auto no-scrollbar min-h-[56px]">
            {inputs.slice(0, 8).map((input, i) => (
-               ready ? <LocalThumbnailItem key={input.src + i} src={input.src} index={i} isDark={isDark} /> : <div key={i} className={`relative w-[48px] h-[48px] flex-shrink-0 border rounded-lg overflow-hidden shadow-sm ${isDark ? 'border-zinc-700 bg-black/40' : 'border-gray-300 bg-gray-100'}`}><div className={`absolute inset-0 ${isDark ? 'bg-zinc-800/50' : 'bg-gray-200'}`} /></div>
+               ready ? (input.isAudio ? (
+                   <div key={input.src + i} className={`relative w-[48px] h-[48px] flex-shrink-0 border rounded-lg overflow-hidden shadow-sm flex items-center justify-center ${isDark ? 'border-zinc-700 bg-amber-400/10 text-amber-300' : 'border-amber-200 bg-amber-50 text-amber-600'}`} title="Audio reference">
+                       <Icons.AudioLines size={18} />
+                       <div className="absolute top-0 right-0 bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 rounded-bl z-10">{inputs.slice(0, i + 1).filter((candidate) => getInputKind(candidate) === 'audio').length}</div>
+                   </div>
+               ) : <LocalThumbnailItem key={input.src + i} src={input.src} index={inputs.slice(0, i + 1).filter((candidate) => getInputKind(candidate) === getInputKind(input)).length - 1} isDark={isDark} />) : <div key={i} className={`relative w-[48px] h-[48px] flex-shrink-0 border rounded-lg overflow-hidden shadow-sm ${isDark ? 'border-zinc-700 bg-black/40' : 'bg-gray-100 border-gray-300'}`}><div className={`absolute inset-0 ${isDark ? 'bg-zinc-800/50' : 'bg-gray-200'}`} /></div>
            ))}
        </div>
     );

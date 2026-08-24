@@ -57,9 +57,11 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                                     <Icons.Upload size={14} /> Replace Image
                                 </button>
                             )}
-                            <button className={`text-left px-3 py-2 text-xs transition-colors flex items-center gap-2 ${itemClass}`} onClick={() => { if (contextMenu.nodeId) onCopyImageData(contextMenu.nodeId); onClose(); }}>
-                                <Icons.Image size={14} /> Copy Image Data
-                            </button>
+                            {contextMenu.nodeType !== NodeType.AUDIO && (
+                                <button className={`text-left px-3 py-2 text-xs transition-colors flex items-center gap-2 ${itemClass}`} onClick={() => { if (contextMenu.nodeId) onCopyImageData(contextMenu.nodeId); onClose(); }}>
+                                    <Icons.Image size={14} /> Copy Image Data
+                                </button>
+                            )}
                         </>
                     )}
                     <div className={`h-px my-1 ${divider}`}></div>
@@ -82,6 +84,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                     </button>
                     <button className={`text-left px-3 py-2 text-xs transition-colors flex items-center gap-2 ${itemClass}`} onClick={() => { onAddNode(NodeType.TEXT_TO_VIDEO, contextMenu.worldX, contextMenu.worldY); onClose(); }}>
                         <Icons.Video size={14} /> Add Text to Video
+                    </button>
+                    <button className={`text-left px-3 py-2 text-xs transition-colors flex items-center gap-2 ${itemClass}`} onClick={() => { onAddNode(NodeType.AUDIO, contextMenu.worldX, contextMenu.worldY); onClose(); }}>
+                        <Icons.AudioLines size={14} /> Add Audio
                     </button>
                 </>
             )}

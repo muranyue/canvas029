@@ -423,6 +423,7 @@ const Sidebar: React.FC<SidebarProps> = ({
           <>
             <SubMenuItem icon={Icons.Video} label="Text to Video" desc="Veo 3, Sora 2" onClick={() => { onAddNode(NodeType.TEXT_TO_VIDEO); setActiveMenu(null); }} />
             <SubMenuItem icon={Icons.Image} label="Text to Image" desc="Gemini 3, Imagen 3" onClick={() => { onAddNode(NodeType.TEXT_TO_IMAGE); setActiveMenu(null); }} />
+            <SubMenuItem icon={Icons.AudioLines} label="Audio" desc="MP3, WAV, MP4, FLAC" onClick={() => { onAddNode(NodeType.AUDIO); setActiveMenu(null); }} />
             <SubMenuItem icon={Icons.FileText} label="Creative Desc" desc="Prompt Assistant" onClick={() => { onAddNode(NodeType.CREATIVE_DESC); setActiveMenu(null); }} />
           </>
         );

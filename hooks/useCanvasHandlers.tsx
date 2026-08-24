@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { NodeData, CanvasTransform, Point, NodeType, Connection } from '../types';
-import { calculateImportDimensions, createDisplayImageSrc } from './useNodeOperations';
+import { AUDIO_NODE_HEIGHT, AUDIO_NODE_WIDTH, calculateImportDimensions, createDisplayImageSrc } from './useNodeOperations';
+import { getCanvasMediaFileKind } from '../services/mode/video/sd2Assets';
 
 // ========== Types ==========
 interface CanvasRefs {
@@ -56,6 +57,7 @@ interface CanvasStateSetters {
 
 interface CanvasOperations {
     addNode: (type: NodeType, x: number, y: number, overrides?: Partial<NodeData>) => NodeData;
+    addAudioNodeFromFile: (file: File, x?: number, y?: number) => Promise<NodeData | null>;
     generateId: () => string;
     createConnection: (sourceId: string, targetId: string) => void;
     createConnections: (sourceIds: string[], targetId: string) => void;
@@ -86,7 +88,7 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
     } = state;
 
     const {
-        addNode, generateId, createConnection, createConnections,
+        addNode, addAudioNodeFromFile, generateId, createConnection, createConnections,
     } = ops;
 
     const transformLiveRef = useRef(transform);
@@ -299,10 +301,12 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
     const handleQuickAddNode = useCallback((type: NodeType) => {
         const menu = quickAddMenu;
         if (!menu) return;
+        const sourceNode = nodes.find(node => node.id === menu.sourceId);
+        if (sourceNode?.type === NodeType.AUDIO && type !== NodeType.TEXT_TO_VIDEO) return;
         const newNode = addNode(type, menu.worldX, menu.worldY - 200);
         setConnections(prev => [...prev, { id: generateId(), sourceId: menu.sourceId, targetId: newNode.id }]);
         setQuickAddMenu(null);
-    }, [quickAddMenu, addNode, setConnections, generateId, setQuickAddMenu]);
+    }, [quickAddMenu, nodes, addNode, setConnections, generateId, setQuickAddMenu]);
 
     // ========== Workflow Handlers ==========
     const handleSaveWorkflow = useCallback(() => {
@@ -320,7 +324,7 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
 
     const handleConfirmNew = useCallback((shouldSave: boolean) => {
         if (shouldSave) handleSaveWorkflow();
-        const withContent = nodes.filter(n => n.imageSrc || n.originalImageSrc || n.videoSrc);
+        const withContent = nodes.filter(n => n.imageSrc || n.originalImageSrc || n.videoSrc || n.audioSrc || n.audioFile);
         if (withContent.length > 0) setDeletedNodes(prev => [...prev, ...withContent]);
         setNodes([]);
         setConnections([]);
@@ -415,7 +419,8 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
         const worldPos = screenToWorld(e.clientX, e.clientY);
         files.forEach((file, index) => {
             const offsetX = index * 20; const offsetY = index * 20;
-            if (file.type.startsWith('image/')) {
+            const mediaKind = getCanvasMediaFileKind(file);
+            if (mediaKind === 'image') {
                 const reader = new FileReader();
                 reader.onload = (event) => {
                     const src = event.target?.result as string;
@@ -431,7 +436,7 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
                     img.src = src;
                 };
                 reader.readAsDataURL(file);
-            } else if (file.type.startsWith('video/')) {
+            } else if (mediaKind === 'video') {
                 const reader = new FileReader();
                 reader.onload = (event) => {
                     const src = event.target?.result as string;
@@ -446,9 +451,11 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
                     video.src = src;
                 };
                 reader.readAsDataURL(file);
+            } else if (mediaKind === 'audio') {
+                void addAudioNodeFromFile(file, worldPos.x - AUDIO_NODE_WIDTH / 2 + offsetX, worldPos.y - AUDIO_NODE_HEIGHT / 2 + offsetY);
             }
         });
-    }, [screenToWorld, addNode]);
+    }, [screenToWorld, addNode, addAudioNodeFromFile]);
 
     // ========== Zoom ==========
     const handleZoom = useCallback((e: any) => {
@@ -701,7 +708,13 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
         } else if (dragMode === 'CONNECT') {
             setTempConnection(worldPos);
             if (connectionStartRef.current?.type === 'source') {
-                const candidates = nodes.filter(n => n.id !== connectionStartRef.current?.nodeId).filter(n => n.type !== NodeType.ORIGINAL_IMAGE && n.type !== NodeType.GROUP)
+                const sourceNode = nodes.find(n => n.id === connectionStartRef.current?.nodeId);
+                const candidates = nodes.filter(n => n.id !== connectionStartRef.current?.nodeId).filter(n =>
+                    n.type !== NodeType.ORIGINAL_IMAGE &&
+                    n.type !== NodeType.GROUP &&
+                    n.type !== NodeType.AUDIO &&
+                    (sourceNode?.type !== NodeType.AUDIO || n.type === NodeType.TEXT_TO_VIDEO)
+                )
                     .map(n => ({ node: n, dist: Math.sqrt(Math.pow(worldPos.x - (n.x + n.width / 2), 2) + Math.pow(worldPos.y - (n.y + n.height / 2), 2)) }))
                     .filter(item => item.dist < 500).sort((a, b) => a.dist - b.dist).slice(0, 3).map(item => item.node);
                 setSuggestedNodes(candidates);
@@ -726,7 +739,8 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
                     if (node.aspectRatio) { const [w, h] = node.aspectRatio.split(':').map(Number); if (!isNaN(w) && !isNaN(h) && h !== 0) ratio = w / h; }
                     else if (node.type === NodeType.ORIGINAL_IMAGE) { ratio = (dragStartRef.current.w || 1) / (dragStartRef.current.h || 1); }
                     let minWidth = 150;
-                    if (node.type !== NodeType.CREATIVE_DESC) { const limit1 = ratio >= 1 ? 400 * ratio : 400; minWidth = Math.max(limit1, 400); } else minWidth = 280;
+                    if (node.type === NodeType.AUDIO) minWidth = 320;
+                    else if (node.type !== NodeType.CREATIVE_DESC) { const limit1 = ratio >= 1 ? 400 * ratio : 400; minWidth = Math.max(limit1, 400); } else minWidth = 280;
                     let newWidth = Math.max(minWidth, (dragStartRef.current.w || 0) + dx);
                     setNodes(prev => prev.map(n => n.id === nodeId ? { ...n, width: newWidth, height: newWidth / ratio } : n));
                 }
@@ -780,7 +794,9 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
         const node = nodes.find(n => n.id === nodeId);
         if (!node) return false;
 
-        return node.type !== NodeType.ORIGINAL_IMAGE && node.type !== NodeType.GROUP;
+        if (node.type === NodeType.ORIGINAL_IMAGE || node.type === NodeType.GROUP || node.type === NodeType.AUDIO) return false;
+        const hasAudioSource = Array.from(bulkConnectSourceIds).some(sourceId => nodes.find(source => source.id === sourceId)?.type === NodeType.AUDIO);
+        return !hasAudioSource || node.type === NodeType.TEXT_TO_VIDEO;
     }, [bulkConnectSourceIds, nodes]);
 
     const updateSelectionForPointerDown = (id: string, isShift: boolean) => {
@@ -966,7 +982,7 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
     const handleResizeStart = useCallback((e: any, nodeId: string, direction: string = 'SE') => {
         e.stopPropagation(); e.preventDefault();
         const node = nodes.find(n => n.id === nodeId);
-        if (!node) return;
+        if (!node || node.type === NodeType.AUDIO) return;
         setDragMode('RESIZE_NODE');
         dragStartRef.current = { x: e.clientX, y: e.clientY, w: node.width, h: node.height, nodeId, initialNodeX: node.x, direction };
         setSelectedNodeIds(new Set([nodeId]));

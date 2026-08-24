@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { NodeData } from '../../types';
+import { NodeData, NodeInputMedia } from '../../types';
 import { Icons } from '../Icons';
 import { getModelConfig, MODEL_REGISTRY } from '../../services/geminiService';
 import { VIDEO_HANDLERS } from '../../services/mode/video/configurations';
@@ -89,7 +89,7 @@ interface TextToVideoNodeProps {
   onGenerate: (id: string, overrides?: Partial<NodeData>) => void;
   selected?: boolean;
   showControls?: boolean;
-  inputs?: { src: string, isVideo: boolean }[];
+  inputs?: NodeInputMedia[];
   onMaximize?: (id: string, media?: { url: string; type: 'image' | 'video' }) => void;
   onDownload?: (id: string) => void;
   onUploadToAssetLibrary?: (id: string) => void;
@@ -286,10 +286,10 @@ const ContentEditablePromptInput = React.forwardRef<PromptInputHandle, {
 
     const parseTextToHtml = useCallback((text: string) => {
         if (!text) return '';
-        const regex = /(asset:\/\/[^\s]+|@(?:image|video)\s+\d+)/gi;
+        const regex = /(asset:\/\/[^\s]+|@(?:image|video|audio)\s+\d+)/gi;
 
         return text.split(regex).map(part => {
-            if (/^asset:\/\/[^\s]+$/i.test(part) || /^@(?:image|video)\s+\d+$/i.test(part)) {
+            if (/^asset:\/\/[^\s]+$/i.test(part) || /^@(?:image|video|audio)\s+\d+$/i.test(part)) {
                 return createChipHtml(part);
             }
             return escapeHtml(part);
@@ -342,7 +342,7 @@ const ContentEditablePromptInput = React.forwardRef<PromptInputHandle, {
 
         const currentText = normalizePromptInput(getPlainText(div));
         const isFocused = document.activeElement === div;
-        const hasRenderableTokens = /(asset:\/\/[^\s]+|@(?:image|video)\s+\d+)/i.test(normalizedValue);
+        const hasRenderableTokens = /(asset:\/\/[^\s]+|@(?:image|video|audio)\s+\d+)/i.test(normalizedValue);
         const domLooksEmpty = currentText.length === 0;
         const normalizedCurrent = currentText.replace(/\s+/g, ' ').trim();
         const comparableValue = normalizedValue.replace(/\s+/g, ' ').trim();
@@ -652,7 +652,7 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
             const lower = m.toLowerCase();
             if (m.startsWith('Kling') || m.includes('可灵')) {
                  groups['Kling'].push(m);
-            } else if (m.startsWith('海螺') || lower.includes('hailuo')) {
+            } else if (m.startsWith('海螺') || lower.includes('hailuo') || lower.includes('minimax') || lower.includes('minmax')) {
                  groups['Hailuo'].push(m);
             } else if (m.startsWith('Veo') || m === 'omni-flash') {
                  groups['Veo'].push(m);
@@ -860,12 +860,14 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
         // Calculate separate counts for images and videos
         let imageCount = 0;
         let videoCount = 0;
+        let audioCount = 0;
         for (let i = 0; i <= index; i++) {
-            if (inputs[i].isVideo) videoCount++;
+            if (inputs[i].isAudio) audioCount++;
+            else if (inputs[i].isVideo) videoCount++;
             else imageCount++;
         }
         
-        const token = input.isVideo ? `@video ${videoCount}` : `@image ${imageCount}`;
+        const token = input.isAudio ? `@audio ${audioCount}` : input.isVideo ? `@video ${videoCount}` : `@image ${imageCount}`;
         
         if (inputRef.current) {
             inputRef.current.insertText(token);
@@ -879,7 +881,8 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
         }
     };
 
-    const isStartEndDisabled = inputs.length > 2;
+    const visualInputCount = inputs.filter(input => !input.isAudio).length;
+    const isStartEndDisabled = inputs.some(input => input.isAudio || input.isVideo) || visualInputCount > 2;
     useEffect(() => { if (data.activeToolbarItem === 'start_end' && isStartEndDisabled) updateData(data.id, { activeToolbarItem: undefined }); }, [data.id, data.activeToolbarItem, isStartEndDisabled, updateData]);
     useEffect(() => {
         if (!isSelectedAndStable || !showControls) {
@@ -897,12 +900,12 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
     const canOptimize = !!rules.hasPromptExtend;
 
     // Constraints & Auto-Correction
-    const constraints = getVideoConstraints(currentModel, data.resolution, data.duration, inputs.length);
+    const constraints = getVideoConstraints(currentModel, data.resolution, data.duration, visualInputCount);
     const displayResValue = (data.model?.includes('海螺') && (data.resolution === '720p' || data.resolution === '768p')) ? '768p' : data.resolution;
 
     useEffect(() => {
         let updates: Partial<NodeData> = {};
-        const corrections = getAutoCorrectedVideoSettings(currentModel, data.resolution, data.duration, inputs.length);
+        const corrections = getAutoCorrectedVideoSettings(currentModel, data.resolution, data.duration, visualInputCount);
         if (corrections.resolution) updates.resolution = corrections.resolution;
         if (corrections.duration) updates.duration = corrections.duration;
 
@@ -912,7 +915,7 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
         if (data.aspectRatio && !ratioOptions.includes(data.aspectRatio)) updates.aspectRatio = ratioOptions[0];
 
         if (Object.keys(updates).length > 0) updateData(data.id, updates);
-    }, [data.model, data.resolution, data.duration, data.aspectRatio, resOptions, durOptions, ratioOptions, currentModel, inputs.length, updateData, data.id]);
+    }, [data.model, data.resolution, data.duration, data.aspectRatio, resOptions, durOptions, ratioOptions, currentModel, visualInputCount, updateData, data.id]);
 
     const containerBg = isDark ? 'bg-[#18181B]' : 'bg-white';
     const containerBorder = selected ? 'border-cyan-500 shadow-[0_0_0_1px_rgba(6,182,212,1)]' : (isDark ? 'border-zinc-800' : 'border-gray-200');
@@ -1073,29 +1076,39 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
                       {inputs.length > 0 && (
                           <div className="flex justify-end gap-1.5 mt-2" data-interactive="true" onTouchStart={(e) => e.stopPropagation()}>
                               {(() => {
-                                  let imageCount = 0;
-                                  let videoCount = 0;
-                                  return inputs.map((input, i) => {
-                                      let tokenText: string;
-                                      if (input.isVideo) {
-                                          videoCount++;
-                                          tokenText = `@video ${videoCount}`;
+                                   let imageCount = 0;
+                                   let videoCount = 0;
+                                   let audioCount = 0;
+                                   const orderedInputs = inputs
+                                       .map((input, index) => ({ input, index }))
+                                       .sort((a, b) => {
+                                           const getKindOrder = (item: typeof a) => item.input.isAudio ? 2 : item.input.isVideo ? 1 : 0;
+                                           return getKindOrder(a) - getKindOrder(b) || a.index - b.index;
+                                       });
+                                   return orderedInputs.map(({ input, index }) => {
+                                       let tokenText: string;
+                                       if (input.isAudio) {
+                                           audioCount++;
+                                           tokenText = `@audio ${audioCount}`;
+                                       } else if (input.isVideo) {
+                                           videoCount++;
+                                           tokenText = `@video ${videoCount}`;
                                       } else {
                                           imageCount++;
                                           tokenText = `@image ${imageCount}`;
                                       }
                                       return (
                                           <button 
-                                              key={i}
-                                              onClick={() => insertImageToken(i)}
+                                              key={index}
+                                              onClick={() => insertImageToken(index)}
                                               onTouchStart={(e) => e.stopPropagation()}
-                                              onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); insertImageToken(i); }}
+                                              onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); insertImageToken(index); }}
                                               className={`px-2 py-1 rounded-md text-[10px] font-bold flex items-center gap-1 transition-all shadow-sm ${
                                                   isDark 
                                                     ? 'bg-zinc-800 hover:bg-zinc-700 text-purple-400 border border-zinc-700 hover:border-zinc-600' 
                                                     : 'bg-gray-100 hover:bg-gray-200 text-purple-600 border border-gray-200 hover:border-gray-300'
                                               }`}
-                                              title={input.isVideo ? "Insert video token" : "Insert image token"}
+                                              title={input.isAudio ? "Insert audio token" : input.isVideo ? "Insert video token" : "Insert image token"}
                                               data-interactive="true"
                                           >
                                               <span>{tokenText}</span>

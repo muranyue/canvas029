@@ -167,8 +167,8 @@ const BaseNode: React.FC<BaseNodeProps> = ({
           {/* Connection Ports - Groups don't have ports */}
           
           {/* INPUT PORT (Target) - Hidden for Original Image & Group */}
-          {!isGroup && data.type !== NodeType.ORIGINAL_IMAGE && (
-            <div 
+          {!isGroup && data.type !== NodeType.ORIGINAL_IMAGE && data.type !== NodeType.AUDIO && (
+            <div
               className={`absolute w-4 h-4 rounded-full border -left-2 top-1/2 -translate-y-1/2 flex items-center justify-center cursor-crosshair hover:scale-125 transition-transform z-50 shadow-sm ${portBg}`}
               onMouseDown={(e) => e.stopPropagation()} // Prevent node drag
               onMouseUp={(e) => onPortMouseUp && onPortMouseUp(e, data.id, 'target')} // Handle drop
@@ -193,12 +193,14 @@ const BaseNode: React.FC<BaseNodeProps> = ({
 
           {/* Resize Handles */}
           {/* Bottom Right - For Everyone */}
-          <div 
-              className="absolute -right-1 -bottom-1 w-6 h-6 cursor-se-resize z-50 flex items-end justify-end p-1 opacity-0 group-hover:opacity-100 transition-opacity"
-              onMouseDown={(e) => onResizeStart && onResizeStart(e, 'SE')}
-          >
-              <div className={`w-2 h-2 border-r-2 border-b-2 ${isDark ? (isGroup ? 'border-zinc-500' : 'border-zinc-400') : (isGroup ? 'border-gray-500' : 'border-gray-400')}`}></div>
-          </div>
+          {data.type !== NodeType.AUDIO && (
+            <div
+                className="absolute -right-1 -bottom-1 w-6 h-6 cursor-se-resize z-50 flex items-end justify-end p-1 opacity-0 group-hover:opacity-100 transition-opacity"
+                onMouseDown={(e) => onResizeStart && onResizeStart(e, 'SE')}
+            >
+                <div className={`w-2 h-2 border-r-2 border-b-2 ${isDark ? (isGroup ? 'border-zinc-500' : 'border-zinc-400') : (isGroup ? 'border-gray-500' : 'border-gray-400')}`}></div>
+            </div>
+          )}
 
           {/* Group Specific Handles (Left and Right edges) */}
           {isGroup && (

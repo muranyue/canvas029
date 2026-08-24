@@ -4,6 +4,7 @@ import type { ModelConfig } from "./mode/types";
 import { IMAGE_HANDLERS, BananaHandler, Flux2Handler } from "./mode/image/configurations";
 import { VIDEO_HANDLERS, Sora2Handler, KlingStandardHandler } from "./mode/video/configurations";
 import { constructUrl, fetchThirdParty } from "./mode/network";
+import type { NodeInputMedia } from "../types";
 
 // Re-export for UI
 export { MODEL_REGISTRY, getModelConfig, saveModelConfig, ModelConfig, registerCustomModel };
@@ -61,7 +62,7 @@ export const generateImage = async (
 export const generateVideo = async (
     prompt: string, 
     inputImages: string[] = [], 
-    inputMedia: { src: string, isVideo?: boolean }[] = [],
+    inputMedia: NodeInputMedia[] = [],
     aspectRatio: string = "16:9", 
     modelName: string = "Sora2", 
     resolution: string = "720p", 

@@ -2,9 +2,19 @@
 export enum NodeType {
   TEXT_TO_IMAGE = 'TEXT_TO_IMAGE',
   TEXT_TO_VIDEO = 'TEXT_TO_VIDEO',
+  AUDIO = 'AUDIO',
   CREATIVE_DESC = 'CREATIVE_DESC',
   ORIGINAL_IMAGE = 'ORIGINAL_IMAGE',
   GROUP = 'GROUP',
+}
+
+export interface NodeInputMedia {
+  src: string;
+  isVideo: boolean;
+  isAudio?: boolean;
+  sourceNodeId?: string;
+  audioFile?: File;
+  audioUrlExpiresAt?: number;
 }
 
 export interface NodeData {
@@ -21,6 +31,14 @@ export interface NodeData {
   imageSrc?: string; // Display image (capped for canvas performance)
   originalImageSrc?: string; // Original image source (for maximize/download/upload input)
   videoSrc?: string; // Result (Active Selection)
+  audioSrc?: string; // Cached public audio URL used by downstream video models
+  audioFile?: File; // Original local file, persisted in IndexedDB and uploaded only when generating
+  audioFileName?: string;
+  audioWaveform?: number[]; // Peak heights sampled from the real audio data
+  audioUrlExpiresAt?: number;
+  audioAssetId?: string;
+  audioUploadError?: string;
+  isUploadingAudio?: boolean;
   outputArtifacts?: string[]; // Display history/Batch results
   outputOriginalArtifacts?: string[]; // Original history/Batch results
   isLoading?: boolean;

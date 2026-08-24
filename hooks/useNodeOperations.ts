@@ -1,9 +1,13 @@
 import { useCallback, useRef } from 'react';
-import { NodeData, Connection, NodeType } from '../types';
+import { NodeData, Connection, NodeInputMedia, NodeType } from '../types';
 import { generateCreativeDescription, generateImage, generateVideo } from '../services/geminiService';
 import { reportLocalDevFailure, normalizeErrorForLocalLog } from '../services/localDevLogger';
+import { extractAudioWaveform } from '../services/audioWaveform';
+import { isTemporaryAudioUrlUsable, uploadAudioToTmpFiles } from '../services/tmpFilesAudio';
 import {
+    createSd2AssetFromFile,
     createSd2AssetFromMediaSource,
+    isSupportedCanvasAudioFile,
     loadSd2AssetLibrary,
     saveSd2AssetLibrary,
     Sd2AssetItem,
@@ -13,6 +17,8 @@ import {
 const DEFAULT_NODE_WIDTH = 320;
 const DEFAULT_NODE_HEIGHT = 240;
 const MAX_DISPLAY_IMAGE_SIDE = 720;
+export const AUDIO_NODE_WIDTH = 400;
+export const AUDIO_NODE_HEIGHT = 225;
 
 const generateId = () => Math.random().toString(36).substr(2, 9);
 
@@ -161,7 +167,7 @@ interface UseNodeOperationsProps {
     updateNodeData: (id: string, updates: Partial<NodeData>) => void;
     markInteractionActivity: () => void;
     screenToWorld: (x: number, y: number) => { x: number, y: number };
-    getInputImages: (nodeId: string) => { src: string, isVideo: boolean }[];
+    getInputImages: (nodeId: string) => NodeInputMedia[];
     containerRef: React.RefObject<HTMLDivElement>;
 }
 
@@ -197,8 +203,10 @@ export const useNodeOperations = ({
             if (containerRef.current) {
                 const rect = containerRef.current.getBoundingClientRect();
                 const center = screenToWorld(rect.width / 2, rect.height / 2);
-                x = center.x - DEFAULT_NODE_WIDTH / 2;
-                y = center.y - DEFAULT_NODE_HEIGHT / 2;
+                const centeredWidth = type === NodeType.AUDIO ? AUDIO_NODE_WIDTH : DEFAULT_NODE_WIDTH;
+                const centeredHeight = type === NodeType.AUDIO ? AUDIO_NODE_HEIGHT : DEFAULT_NODE_HEIGHT;
+                x = center.x - centeredWidth / 2;
+                y = center.y - centeredHeight / 2;
             } else {
                 x = 0; y = 0;
             }
@@ -209,6 +217,9 @@ export const useNodeOperations = ({
 
         if (type === NodeType.ORIGINAL_IMAGE) {
             h = dataOverride?.height || 240;
+        } else if (type === NodeType.AUDIO) {
+            w = AUDIO_NODE_WIDTH;
+            h = AUDIO_NODE_HEIGHT;
         } else if (type === NodeType.TEXT_TO_VIDEO) {
             if (!dataOverride?.width) w = 400 * (16/9); 
             if (!dataOverride?.height) h = 400;
@@ -229,8 +240,9 @@ export const useNodeOperations = ({
             height: h, 
             title: dataOverride?.title || (type === NodeType.TEXT_TO_IMAGE ? 'Text to Image' :
                    type === NodeType.TEXT_TO_VIDEO ? 'Text to Video' :
+                   type === NodeType.AUDIO ? 'Audio' :
                    type === NodeType.CREATIVE_DESC ? 'Creative Description' : `Original Image_${Date.now()}`),
-            aspectRatio: dataOverride?.aspectRatio || (type === NodeType.TEXT_TO_VIDEO ? '16:9' : '1:1'),
+            aspectRatio: type === NodeType.AUDIO ? '16:9' : (dataOverride?.aspectRatio || (type === NodeType.TEXT_TO_VIDEO ? '16:9' : '1:1')),
             model: dataOverride?.model || (type === NodeType.TEXT_TO_IMAGE ? 'BananaPro' : 
                    type === NodeType.TEXT_TO_VIDEO ? 'Sora2' : 'IMAGE'),
             resolution: dataOverride?.resolution || (type === NodeType.TEXT_TO_VIDEO ? '720p' : '1k'),
@@ -242,6 +254,14 @@ export const useNodeOperations = ({
             imageSrc: fallbackDisplayImage,
             originalImageSrc: fallbackOriginalImage,
             videoSrc: dataOverride?.videoSrc,
+            audioSrc: dataOverride?.audioSrc,
+            audioFile: dataOverride?.audioFile,
+            audioFileName: dataOverride?.audioFileName,
+            audioWaveform: dataOverride?.audioWaveform,
+            audioUrlExpiresAt: dataOverride?.audioUrlExpiresAt,
+            audioAssetId: dataOverride?.audioAssetId,
+            audioUploadError: dataOverride?.audioUploadError,
+            isUploadingAudio: dataOverride?.isUploadingAudio,
             outputArtifacts: dataOverride?.outputArtifacts || (fallbackDisplayImage || dataOverride?.videoSrc ? [fallbackDisplayImage || dataOverride.videoSrc!] : []),
             outputOriginalArtifacts: dataOverride?.outputOriginalArtifacts || (fallbackOriginalImage ? [fallbackOriginalImage] : undefined),
         };
@@ -254,14 +274,96 @@ export const useNodeOperations = ({
         return newNode;
     }, [containerRef, markInteractionActivity, screenToWorld, setNodes, setSelectedNodeIds]);
 
+    const addAudioNodeFromFile = useCallback(async (file: File, x?: number, y?: number): Promise<NodeData | null> => {
+        if (!isSupportedCanvasAudioFile(file)) return null;
+
+        const node = addNode(NodeType.AUDIO, x, y, {
+            audioSrc: undefined,
+            audioFile: file,
+            audioFileName: file.name,
+            audioWaveform: undefined,
+            title: file.name.replace(/\.[^.]+$/, '') || file.name,
+            audioUrlExpiresAt: undefined,
+            isUploadingAudio: false,
+            audioUploadError: undefined,
+        });
+
+        void extractAudioWaveform(file)
+            .then(audioWaveform => updateNodeData(node.id, { audioWaveform }))
+            .catch(() => undefined);
+
+        return node;
+    }, [addNode, updateNodeData]);
+
     const deleteNode = useCallback((id: string) => {
         const node = nodesRef.current.find(n => n.id === id);
-        if (node && (node.imageSrc || node.originalImageSrc || node.videoSrc)) {
+        if (node && (node.imageSrc || node.originalImageSrc || node.videoSrc || node.audioSrc || node.audioFile)) {
             setDeletedNodes(prev => [...prev, node]);
         }
         setNodes(prev => prev.filter(n => n.id !== id));
         setConnections(prev => prev.filter(c => c.sourceId !== id && c.targetId !== id));
     }, [setNodes, setConnections, setDeletedNodes]);
+
+    const prepareVideoInputs = useCallback(async (inputs: NodeInputMedia[]): Promise<NodeInputMedia[]> => {
+        const uploadByFile = new Map<File, Promise<{ url: string; expiresAt: number }>>();
+
+        return await Promise.all(inputs.map(async (input) => {
+            if (!input.isAudio) return input;
+
+            const sourceNode = input.sourceNodeId
+                ? nodesRef.current.find(candidate => candidate.id === input.sourceNodeId)
+                : undefined;
+            const cachedUrl = sourceNode?.audioSrc || (/^https?:\/\//i.test(input.src) ? input.src : undefined);
+            const cachedExpiresAt = sourceNode?.audioUrlExpiresAt ?? input.audioUrlExpiresAt;
+            if (isTemporaryAudioUrlUsable(cachedUrl, cachedExpiresAt)) {
+                return { ...input, src: cachedUrl, audioUrlExpiresAt: cachedExpiresAt };
+            }
+
+            const file = sourceNode?.audioFile || input.audioFile;
+            if (!(file instanceof File)) {
+                throw new Error('The connected audio file is unavailable. Please select the audio file again.');
+            }
+
+            if (sourceNode) {
+                updateNodeData(sourceNode.id, {
+                    isUploadingAudio: true,
+                    audioUploadError: undefined,
+                });
+            }
+
+            let uploadPromise = uploadByFile.get(file);
+            if (!uploadPromise) {
+                uploadPromise = uploadAudioToTmpFiles(file).then(({ url, expiresAt }) => ({ url, expiresAt }));
+                uploadByFile.set(file, uploadPromise);
+            }
+
+            try {
+                const uploaded = await uploadPromise;
+                if (sourceNode) {
+                    updateNodeData(sourceNode.id, {
+                        audioSrc: uploaded.url,
+                        audioUrlExpiresAt: uploaded.expiresAt,
+                        isUploadingAudio: false,
+                        audioUploadError: undefined,
+                    });
+                }
+                return {
+                    ...input,
+                    src: uploaded.url,
+                    audioFile: file,
+                    audioUrlExpiresAt: uploaded.expiresAt,
+                };
+            } catch (error) {
+                if (sourceNode) {
+                    updateNodeData(sourceNode.id, {
+                        isUploadingAudio: false,
+                        audioUploadError: formatErrorMessage(error),
+                    });
+                }
+                throw error;
+            }
+        }));
+    }, [updateNodeData]);
 
     const handleGenerate = useCallback(async (nodeId: string, immediateOverrides?: Partial<NodeData>) => {
         if (generatingNodeIdsRef.current.has(nodeId)) return;
@@ -274,10 +376,15 @@ export const useNodeOperations = ({
         generatingNodeIdsRef.current.add(nodeId);
         updateNodeData(nodeId, immediateOverrides ? { ...immediateOverrides, isLoading: true } : { isLoading: true });
         
-        const inputs = getInputImages(effectiveNode.id);
-        const inputSrcs = inputs.map(i => i.src);
+        const originalInputs = getInputImages(effectiveNode.id);
+        let inputs = originalInputs;
 
         try {
+            if (effectiveNode.type === NodeType.TEXT_TO_VIDEO && inputs.some(input => input.isAudio)) {
+                inputs = await prepareVideoInputs(inputs);
+            }
+            const inputSrcs = inputs.filter(input => !input.isAudio).map(input => input.src);
+
             if (effectiveNode.type === NodeType.CREATIVE_DESC) {
                 const res = await generateCreativeDescription(effectiveNode.prompt || '', effectiveNode.model === 'TEXT_TO_VIDEO' ? 'VIDEO' : 'IMAGE');
                 updateNodeData(nodeId, { optimizedPrompt: res, isLoading: false });
@@ -362,8 +469,8 @@ export const useNodeOperations = ({
                 resolution: effectiveNode.resolution,
                 duration: effectiveNode.duration,
                 activeToolbarItem: effectiveNode.activeToolbarItem,
-                inputCount: inputSrcs.length,
-                inputKinds: inputs.map(input => (input.isVideo ? 'video' : 'image')),
+                inputCount: inputs.length,
+                inputKinds: inputs.map(input => (input.isAudio ? 'audio' : input.isVideo ? 'video' : 'image')),
                 errorMessage,
                 sd2Payload: (e as any)?.sd2Payload,
                 sd2CreateUrl: (e as any)?.sd2CreateUrl,
@@ -374,7 +481,7 @@ export const useNodeOperations = ({
         } finally {
             generatingNodeIdsRef.current.delete(nodeId);
         }
-    }, [updateNodeData, getInputImages, setNodes]);
+    }, [updateNodeData, getInputImages, prepareVideoInputs, setNodes]);
 
     const handleMaximize = useCallback((
         nodeId: string,
@@ -395,10 +502,22 @@ export const useNodeOperations = ({
     const handleDownload = useCallback(async (nodeId: string) => {
         const node = nodesRef.current.find(n => n.id === nodeId);
         if (!node) return;
-        const url = node.videoSrc || node.originalImageSrc || node.imageSrc;
+        if (node.audioFile instanceof File) {
+            const blobUrl = URL.createObjectURL(node.audioFile);
+            const link = document.createElement('a');
+            link.href = blobUrl;
+            link.download = node.audioFile.name || `${node.title.replace(/\s+/g, '_')}_${Date.now()}.mp3`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(blobUrl);
+            return;
+        }
+        const url = node.audioSrc || node.videoSrc || node.originalImageSrc || node.imageSrc;
         if (!url) { alert("No content to download."); return; }
         
-        const ext = node.videoSrc ? 'mp4' : 'png';
+        const sourceExtension = node.audioFileName?.match(/\.([a-z0-9]+)$/i)?.[1];
+        const ext = node.audioSrc ? (sourceExtension || 'mp3') : node.videoSrc ? 'mp4' : 'png';
         const filename = `${node.title.replace(/\s+/g, '_')}_${Date.now()}.${ext}`;
 
         try {
@@ -428,24 +547,27 @@ export const useNodeOperations = ({
         if (!node) return;
         if (node.isUploadingAsset) return;
 
-        const source = node.videoSrc || node.originalImageSrc || node.imageSrc;
-        if (!source) {
+        const isAudioNode = node.type === NodeType.AUDIO;
+        const source = node.audioSrc || node.videoSrc || node.originalImageSrc || node.imageSrc;
+        if (!source && !(isAudioNode && node.audioFile instanceof File)) {
             alert("No media to upload.");
             return;
         }
 
-        const assetType: Sd2AssetType = node.videoSrc ? 'Video' : 'Image';
+        const assetType: Sd2AssetType = isAudioNode ? 'Audio' : node.videoSrc ? 'Video' : 'Image';
         updateNodeData(nodeId, { isUploadingAsset: true });
 
         try {
-            const created = await createSd2AssetFromMediaSource(source, assetType);
+            const created = isAudioNode && node.audioFile instanceof File
+                ? await createSd2AssetFromFile(node.audioFile, 'Audio')
+                : await createSd2AssetFromMediaSource(source!, assetType);
             const current = loadSd2AssetLibrary();
             const item: Sd2AssetItem = {
                 assetId: created.assetId,
                 status: created.status,
                 assetType,
-                sourceUrl: created.sourceUrl || source,
-                previewUrl: assetType === 'Video' ? undefined : (node.imageSrc || node.originalImageSrc),
+                sourceUrl: created.sourceUrl || source || node.audioFileName,
+                previewUrl: assetType === 'Image' ? (node.imageSrc || node.originalImageSrc) : undefined,
                 createdLocallyAt: Date.now(),
             };
             const next = [item, ...current.filter((it) => it.assetId !== item.assetId)];
@@ -582,6 +704,7 @@ export const useNodeOperations = ({
 
     return {
         addNode,
+        addAudioNodeFromFile,
         deleteNode,
         handleGenerate,
         handleMaximize,

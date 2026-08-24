@@ -82,7 +82,7 @@ const CanvasWithSidebar: React.FC = () => {
         nodes, setNodes, connections, setConnections, deletedNodes, setDeletedNodes,
         selectedNodeIds, setSelectedNodeIds, updateNodeData, markInteractionActivity, screenToWorld, getInputImages, containerRef,
     });
-    const { addNode, deleteNode, handleGenerate, handleMaximize, handleDownload, handleUploadToAssetLibrary, handleAlign, handleToolbarAction, generateId } = nodeOps;
+    const { addNode, addAudioNodeFromFile, deleteNode, handleGenerate, handleMaximize, handleDownload, handleUploadToAssetLibrary, handleAlign, handleToolbarAction, generateId } = nodeOps;
 
     const grouping = useGrouping({
         nodes, setNodes, selectedNodeIds, setSelectedNodeIds, nextGroupColor, setNextGroupColor, setShowColorPicker,
@@ -90,7 +90,7 @@ const CanvasWithSidebar: React.FC = () => {
     const { handleGroupSelection, handleUngroup, handleGroupColorChange, getSelectionCenter } = grouping;
 
     const clipboard = useClipboard({
-        nodes, setNodes, connections, setConnections, selectedNodeIds, setSelectedNodeIds, screenToWorld, addNode, lastMousePosRef,
+        nodes, setNodes, connections, setConnections, selectedNodeIds, setSelectedNodeIds, screenToWorld, addNode, addAudioNodeFromFile, lastMousePosRef,
     });
     const { internalClipboard, performCopy, performPaste, copyImageToClipboard } = clipboard;
 
@@ -115,6 +115,8 @@ const CanvasWithSidebar: React.FC = () => {
             !!node.imageSrc ||
             !!node.originalImageSrc ||
             !!node.videoSrc ||
+            !!node.audioSrc ||
+            !!node.audioFile ||
             !!(node.outputArtifacts && node.outputArtifacts.length > 0) ||
             !!(node.outputOriginalArtifacts && node.outputOriginalArtifacts.length > 0)
         ));
@@ -156,7 +158,7 @@ const CanvasWithSidebar: React.FC = () => {
             getNodesIntersectingBounds, screenToWorld, updateNodeData, markInteractionActivity,
         },
         ops: {
-            addNode, generateId, createConnection, createConnections,
+            addNode, addAudioNodeFromFile, generateId, createConnection, createConnections,
         },
     });
 
@@ -356,6 +358,7 @@ const CanvasWithSidebar: React.FC = () => {
                     quickAddMenu={quickAddMenu}
                     isDark={isDark}
                     onAddNode={handlers.handleQuickAddNode}
+                    sourceType={nodeById.get(quickAddMenu.sourceId)?.type}
                 />
             )}
 

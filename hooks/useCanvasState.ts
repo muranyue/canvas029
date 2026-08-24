@@ -29,7 +29,7 @@ const CANVAS_UPDATED_AT_KEY = 'canvas_state_updated_at';
 // exactly when the next interaction lands. Splitting media into its own record means moving
 // a node or changing a model rewrites only the small graph record; the media record is
 // rewritten solely when an image/video is actually added, replaced, or removed.
-const MEDIA_FIELDS = ['imageSrc', 'originalImageSrc', 'videoSrc', 'outputArtifacts', 'outputOriginalArtifacts'] as const;
+const MEDIA_FIELDS = ['imageSrc', 'originalImageSrc', 'videoSrc', 'audioSrc', 'audioFile', 'outputArtifacts', 'outputOriginalArtifacts'] as const;
 type MediaField = typeof MEDIA_FIELDS[number];
 type NodeMedia = Partial<Pick<NodeData, MediaField>>;
 // Keep at least one off-screen node range preloaded, regardless of zoom level.
@@ -264,7 +264,9 @@ const normalizeNodesForLoad = (nodes: NodeData[]): NodeData[] => {
         const hadBlobImageSrc = isBlobUrl(node.imageSrc);
         const hadBlobOriginalImageSrc = isBlobUrl(node.originalImageSrc);
         const hadBlobVideoSrc = isBlobUrl(node.videoSrc);
+        const hadBlobAudioSrc = isBlobUrl(node.audioSrc);
         const isVideoNode = node.type === 'TEXT_TO_VIDEO';
+        const isAudioNode = node.type === 'AUDIO';
         
         // Check if imageSrc is a blob URL (invalid after refresh)
         if (hadBlobImageSrc) {
@@ -277,6 +279,13 @@ const normalizeNodesForLoad = (nodes: NodeData[]): NodeData[] => {
         // Check if videoSrc is a blob URL (invalid after refresh)
         if (hadBlobVideoSrc) {
             updates.videoSrc = undefined;
+        }
+        if (hadBlobAudioSrc) {
+            updates.audioSrc = undefined;
+        }
+        if (node.audioUrlExpiresAt && node.audioUrlExpiresAt <= Date.now()) {
+            updates.audioSrc = undefined;
+            updates.audioUrlExpiresAt = undefined;
         }
         
         // Keep display/original artifact arrays aligned and remove invalid blob URLs
@@ -300,7 +309,7 @@ const normalizeNodesForLoad = (nodes: NodeData[]): NodeData[] => {
             }
 
             updates.outputArtifacts = normalizedPairs.map((pair) => pair.display);
-            if (!isVideoNode) {
+            if (!isVideoNode && !isAudioNode) {
                 updates.outputOriginalArtifacts = normalizedPairs.map((pair) => pair.original);
             }
 
@@ -310,7 +319,7 @@ const normalizeNodesForLoad = (nodes: NodeData[]): NodeData[] => {
                     if (hadBlobVideoSrc || !node.videoSrc) {
                         updates.videoSrc = normalizedPairs[0].display;
                     }
-                } else {
+                } else if (!isAudioNode) {
                     if (hadBlobImageSrc || hadBlobOriginalImageSrc || !node.imageSrc || !node.originalImageSrc) {
                         updates.imageSrc = normalizedPairs[0].display;
                         updates.originalImageSrc = normalizedPairs[0].original;
@@ -320,7 +329,7 @@ const normalizeNodesForLoad = (nodes: NodeData[]): NodeData[] => {
         }
 
         // Legacy compatibility for image nodes: keep both display/original available
-        if (!isVideoNode) {
+        if (!isVideoNode && !isAudioNode) {
             const resolvedImageSrc = hadBlobImageSrc ? updates.imageSrc : (updates.imageSrc ?? node.imageSrc);
             const resolvedOriginalSrc = hadBlobOriginalImageSrc
                 ? updates.originalImageSrc
@@ -342,6 +351,7 @@ const stripHeavyMediaForFallback = (nodes: NodeData[]): NodeData[] => {
     return nodes.map((node) => {
         const nextNode: NodeData = { ...node };
         const isVideoNode = nextNode.type === 'TEXT_TO_VIDEO';
+        const isAudioNode = nextNode.type === 'AUDIO';
 
         if (isInlineMediaUrl(nextNode.imageSrc)) {
             nextNode.imageSrc = undefined;
@@ -351,6 +361,12 @@ const stripHeavyMediaForFallback = (nodes: NodeData[]): NodeData[] => {
         }
         if (isInlineMediaUrl(nextNode.videoSrc)) {
             nextNode.videoSrc = undefined;
+        }
+        if (isInlineMediaUrl(nextNode.audioSrc)) {
+            nextNode.audioSrc = undefined;
+        }
+        if (nextNode.audioFile) {
+            nextNode.audioFile = undefined;
         }
 
         const displayArtifacts = nextNode.outputArtifacts || [];
@@ -371,21 +387,21 @@ const stripHeavyMediaForFallback = (nodes: NodeData[]): NodeData[] => {
                 });
             }
             nextNode.outputArtifacts = pairs.map((pair) => pair.display);
-            if (!isVideoNode) {
+            if (!isVideoNode && !isAudioNode) {
                 nextNode.outputOriginalArtifacts = pairs.map((pair) => pair.original);
             }
 
             if (pairs.length > 0) {
                 if (isVideoNode) {
                     if (!nextNode.videoSrc) nextNode.videoSrc = pairs[0].display;
-                } else {
+                } else if (!isAudioNode) {
                     if (!nextNode.imageSrc) nextNode.imageSrc = pairs[0].display;
                     if (!nextNode.originalImageSrc) nextNode.originalImageSrc = pairs[0].original;
                 }
             }
         }
 
-        if (!isVideoNode) {
+        if (!isVideoNode && !isAudioNode) {
             if (!nextNode.originalImageSrc && nextNode.imageSrc && (!nextNode.outputOriginalArtifacts || nextNode.outputOriginalArtifacts.length === 0)) {
                 nextNode.originalImageSrc = nextNode.imageSrc;
             }
@@ -413,6 +429,8 @@ const countMediaRefs = (nodes: NodeData[]): number => {
         if (node.imageSrc) total += 1;
         if (node.originalImageSrc) total += 1;
         if (node.videoSrc) total += 1;
+        if (node.audioSrc) total += 1;
+        if (node.audioFile) total += 1;
         if (node.outputArtifacts && node.outputArtifacts.length > 0) total += node.outputArtifacts.length;
         if (node.outputOriginalArtifacts && node.outputOriginalArtifacts.length > 0) total += node.outputOriginalArtifacts.length;
     }
@@ -664,7 +682,7 @@ export const useCanvasState = () => {
     const getHeavyPersistDelay = useCallback((nextNodes: NodeData[]) => {
         const isGenerating = nextNodes.some(n => n.isLoading);
         const hasInlineMedia = nextNodes.some((node) => {
-            if (isInlineMediaUrl(node.imageSrc) || isInlineMediaUrl(node.originalImageSrc) || isInlineMediaUrl(node.videoSrc)) {
+            if (node.audioFile || isInlineMediaUrl(node.imageSrc) || isInlineMediaUrl(node.originalImageSrc) || isInlineMediaUrl(node.videoSrc) || isInlineMediaUrl(node.audioSrc)) {
                 return true;
             }
             if (node.outputArtifacts && node.outputArtifacts.some((url) => isInlineMediaUrl(url))) {

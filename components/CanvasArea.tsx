@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { NodeData, CanvasTransform, Point, NodeType } from '../types';
+import { NodeData, NodeInputMedia, CanvasTransform, Point, NodeType } from '../types';
 import BaseNode from './Nodes/BaseNode';
 import { NodeContent } from './Nodes/NodeContent';
 import { Minimap } from './Minimap';
@@ -23,7 +23,7 @@ interface CanvasNodeItemProps {
     selected: boolean;
     bulkConnectTarget: boolean;
     showControls: boolean;
-    inputs: { src: string; isVideo: boolean }[];
+    inputs: NodeInputMedia[];
     isDark: boolean;
     isSelecting: boolean;
     updateNodeData: (id: string, updates: Partial<NodeData>) => void;
@@ -163,7 +163,7 @@ interface CanvasAreaProps {
     viewportSize: { width: number; height: number };
     isDark: boolean;
     // Node operations
-    getInputImages: (nodeId: string) => { src: string; isVideo: boolean }[];
+    getInputImages: (nodeId: string) => NodeInputMedia[];
     updateNodeData: (id: string, updates: Partial<NodeData>) => void;
     handleGenerate: (id: string, overrides?: Partial<NodeData>) => void;
     handleMaximize: (id: string, setPreviewMedia: any) => void;
@@ -247,6 +247,10 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
         [selectedNodeIds, nodeById]
     );
     const isBulkConnectMode = !!bulkConnectSourceIds && bulkConnectSourceIds.size > 0;
+    const bulkHasAudioSource = useMemo(() => {
+        if (!bulkConnectSourceIds) return false;
+        return Array.from(bulkConnectSourceIds).some(id => nodeById.get(id)?.type === NodeType.AUDIO);
+    }, [bulkConnectSourceIds, nodeById]);
     const isSelecting = dragMode === 'SELECT' || dragMode === 'DRAG_NODE';
     const [activeControlNodeId, setActiveControlNodeId] = useState<string | null>(null);
     const renderedNodeList = useMemo(() => {
@@ -342,7 +346,9 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
                         isBulkConnectMode &&
                         !selectedNodeIds.has(node.id) &&
                         node.type !== NodeType.ORIGINAL_IMAGE &&
-                        node.type !== NodeType.GROUP;
+                        node.type !== NodeType.GROUP &&
+                        node.type !== NodeType.AUDIO &&
+                        (!bulkHasAudioSource || node.type === NodeType.TEXT_TO_VIDEO);
                     return (
                         <CanvasNodeItem
                             key={node.id}

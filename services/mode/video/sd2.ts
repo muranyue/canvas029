@@ -73,7 +73,7 @@ const convertAssetMentionsToUri = (prompt: string, library: Sd2AssetItem[]): str
 
 const sanitizeConnectedInputPrompt = (prompt: string): string =>
     normalizePromptText(prompt)
-        .replace(/@(?:Image|Video)(?:\s+)?(\d+)/gi, "Image $1")
+        .replace(/@(Image|Video|Audio)(?:\s+)?(\d+)/gi, "$1 $2")
         .trim();
 
 const parseDuration = (duration: string): number => {
@@ -95,7 +95,7 @@ const looksLikeAudio = (src: string): boolean => {
 };
 
 const splitMultimodalInputs = (
-    inputs: Array<{ src: string; isVideo?: boolean }>
+    inputs: Array<{ src: string; isVideo?: boolean; isAudio?: boolean }>
 ): MediaReferenceBuckets => {
     const images: string[] = [];
     const videos: string[] = [];
@@ -104,6 +104,11 @@ const splitMultimodalInputs = (
     for (const item of inputs || []) {
         const src = typeof item?.src === "string" ? item.src.trim() : "";
         if (!src) continue;
+
+        if (item?.isAudio) {
+            audios.push(src);
+            continue;
+        }
 
         if (item?.isVideo) {
             videos.push(src);
@@ -206,7 +211,7 @@ const buildSd2MultimodalContent = (
 };
 
 const resolveSd2Mode = (
-    inputAssets: Array<{ src: string; isVideo?: boolean }>,
+    inputAssets: Array<{ src: string; isVideo?: boolean; isAudio?: boolean }>,
     isStartEndMode: boolean,
     isReferenceMode: boolean,
     promptAssets: MediaReferenceBuckets
@@ -396,7 +401,7 @@ export const generateSD2Video = async (
     aspectRatio: string,
     resolution: string,
     duration: string,
-    inputAssets: Array<{ src: string; isVideo?: boolean }>,
+    inputAssets: Array<{ src: string; isVideo?: boolean; isAudio?: boolean }>,
     isStartEndMode: boolean = false,
     isReferenceMode: boolean = false
 ): Promise<string> => {

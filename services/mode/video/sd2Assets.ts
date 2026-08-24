@@ -85,6 +85,27 @@ const readFileAsDataUrl = (file: File): Promise<string> =>
         reader.readAsDataURL(file);
     });
 
+const SUPPORTED_CANVAS_AUDIO_EXTENSION = /\.(mp3|wav|mp4|flac|m4a|aac|ogg)$/i;
+
+export const isSupportedCanvasAudioFile = (file: File): boolean => {
+    if (SUPPORTED_CANVAS_AUDIO_EXTENSION.test(file.name)) return true;
+    const mime = String(file.type || "").toLowerCase();
+    return mime.startsWith("audio/") || mime === "video/mp4";
+};
+
+export type CanvasMediaFileKind = "image" | "video" | "audio";
+
+export const getCanvasMediaFileKind = (file: File): CanvasMediaFileKind | null => {
+    const mime = String(file.type || "").toLowerCase();
+    const name = String(file.name || "").toLowerCase();
+    if (mime.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(name)) return "image";
+    if (mime.startsWith("audio/")) return "audio";
+    if (mime.startsWith("video/")) return "video";
+    if (/\.(mp3|wav|flac|m4a|aac|ogg)$/i.test(name)) return "audio";
+    if (/\.(mp4|webm|mov|mkv|avi)$/i.test(name)) return "video";
+    return null;
+};
+
 const blobToBase64 = (blob: Blob): Promise<string> =>
     new Promise((resolve, reject) => {
         const reader = new FileReader();

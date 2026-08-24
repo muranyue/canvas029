@@ -1,6 +1,6 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { NodeData } from '../../types';
+import { NodeData, NodeInputMedia } from '../../types';
 import { Icons } from '../Icons';
 import { getModelConfig, MODEL_REGISTRY } from '../../services/geminiService';
 import { IMAGE_HANDLERS } from '../../services/mode/image/configurations';
@@ -302,7 +302,7 @@ interface TextToImageNodeProps {
   onGenerate: (id: string, overrides?: Partial<NodeData>) => void;
   selected?: boolean;
   showControls?: boolean;
-  inputs?: { src: string, isVideo: boolean }[];
+  inputs?: NodeInputMedia[];
   onMaximize?: (id: string, media?: { url: string; type: 'image' | 'video' }) => void;
   onDownload?: (id: string) => void;
   onUploadToAssetLibrary?: (id: string) => void;
@@ -521,7 +521,13 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
                                   {(() => {
                                       let imageCount = 0;
                                       let videoCount = 0;
-                                      return inputs.map((input, i) => {
+                                      const orderedInputs = inputs
+                                          .map((input, index) => ({ input, index }))
+                                          .sort((a, b) => {
+                                              const getKindOrder = (item: typeof a) => item.input.isVideo ? 1 : 0;
+                                              return getKindOrder(a) - getKindOrder(b) || a.index - b.index;
+                                          });
+                                      return orderedInputs.map(({ input, index }) => {
                                           let tokenText: string;
                                           if (input.isVideo) {
                                               videoCount++;
@@ -532,7 +538,7 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
                                           }
                                           return (
                                               <button 
-                                                  key={i}
+                                                  key={index}
                                                   onClick={() => inputRef.current?.insertText(tokenText)}
                                                   onTouchStart={(e) => e.stopPropagation()}
                                                   onTouchEnd={(e) => { 

@@ -1,11 +1,12 @@
 
 import { VideoModelRules, VideoConstraints } from "../types";
 
-export const videoModels = ['Sora 2', 'Veo 3.1 Fast', 'Veo 3.1 Pro', 'omni-flash', 'Hailuo 2.0', 'Hailuo 2.3', 'Kling O1 Std', 'Kling O1 Pro', 'Jmeng 3.5', 'Kling 2.6 ProNS', 'Kling 2.6 ProYS', 'Kling 2.5 Std', 'Kling 2.5 Pro', 'Wan2.6', 'Wan2.5', 'Doubao Video', 'Grok video 3', 'Vidu Q2 Pro', 'Vidu Q2 Turbo', 'Vidu Q3', 'Vidu Q3 Pro', 'Vidu Q3 Turbo', 'SD 2.0 Fast', 'SD 2.0 Pro'];
+export const videoModels = ['Sora 2', 'Veo 3.1 Fast', 'Veo 3.1 Pro', 'omni-flash', 'Hailuo 2.0', 'Hailuo 2.3', 'Minmax H3', 'Kling O1 Std', 'Kling O1 Pro', 'Jmeng 3.5', 'Kling 2.6 ProNS', 'Kling 2.6 ProYS', 'Kling 2.5 Std', 'Kling 2.5 Pro', 'Wan2.6', 'Wan2.5', 'Doubao Video', 'Grok video 3', 'Vidu Q2 Pro', 'Vidu Q2 Turbo', 'Vidu Q3', 'Vidu Q3 Pro', 'Vidu Q3 Turbo', 'SD 2.0 Fast', 'SD 2.0 Pro'];
 export const videoDurations = ['1s', '2s', '3s', '4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s', '16s', '25s'];
 
 export const getVideoConstraints = (modelName: string, resolution: string | undefined, duration: string | undefined, inputCount: number): VideoConstraints => {
     const isDoubaoVideo = modelName === 'Doubao Video';
+    const isMinmaxH3 = modelName === 'Minmax H3';
     const isHailuo = modelName === 'Hailuo 2.0' || modelName === 'Hailuo 2.3';
     const isVeo = modelName === 'Veo 3.1 Fast' || modelName === 'Veo 3.1 Pro' || modelName === 'omni-flash';
     const isSeedance = modelName === 'Jmeng 3.5';
@@ -28,6 +29,12 @@ export const getVideoConstraints = (modelName: string, resolution: string | unde
         disabledRes = ['480p', ...(inputCount > 0 ? ['1080p'] : [])];
         disabledRatios = ['3:4', '4:3'];
         disabledDurations = videoDurations.filter(d => !['4s', '6s', '8s'].includes(d));
+    } else if (isMinmaxH3) {
+        resOptions = ['768p'];
+        disabledRes = [];
+        disabledRatios = ['1:1', '3:4', '4:3'];
+        const allowed = ['3s', '4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s'];
+        disabledDurations = videoDurations.filter(d => !allowed.includes(d));
     } else if (isHailuo) {
         resOptions = ['768p', '1080p'];
         disabledRes = ['480p', '720p']; 
@@ -107,6 +114,7 @@ export const getVideoConstraints = (modelName: string, resolution: string | unde
 };
 
 export const getAutoCorrectedVideoSettings = (modelName: string, resolution: string | undefined, duration: string | undefined, inputCount: number): { resolution?: string, duration?: string, aspectRatio?: string } => {
+    const isMinmaxH3 = modelName === 'Minmax H3';
     const isHailuo = modelName === 'Hailuo 2.0' || modelName === 'Hailuo 2.3';
     const isVeo = modelName === 'Veo 3.1 Fast' || modelName === 'Veo 3.1 Pro' || modelName === 'omni-flash';
     const isSeedance = modelName === 'Jmeng 3.5';
@@ -122,7 +130,11 @@ export const getAutoCorrectedVideoSettings = (modelName: string, resolution: str
     
     let updates: { resolution?: string, duration?: string, aspectRatio?: string } = {};
 
-    if (isHailuo) {
+    if (isMinmaxH3) {
+         if (resolution !== '768p') updates.resolution = '768p';
+         const allowed = ['3s', '4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s'];
+         if (!allowed.includes(duration || '')) updates.duration = '5s';
+    } else if (isHailuo) {
          if (resolution === '480p' || resolution === '720p') {
              updates.resolution = '768p';
          }

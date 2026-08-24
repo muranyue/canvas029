@@ -1,16 +1,35 @@
 import { useCallback, useMemo, useRef } from 'react';
-import { NodeData, Connection } from '../types';
+import { NodeData, Connection, NodeInputMedia, NodeType } from '../types';
 
-const EMPTY_ARRAY: { src: string, isVideo: boolean }[] = [];
-type InputEntry = { src: string; isVideo: boolean };
+const EMPTY_ARRAY: NodeInputMedia[] = [];
+type InputEntry = NodeInputMedia;
 
 const generateId = () => Math.random().toString(36).substr(2, 9);
 const getPrimaryConnectedMedia = (node: NodeData): InputEntry | null => {
     // Downstream connections should only consume one "main" media item per node.
     // For images we prefer the original-resolution source of the current primary image.
-    const src = node.videoSrc || node.originalImageSrc || node.imageSrc;
+    if (node.type === NodeType.AUDIO) {
+        const hasCachedPublicUrl = /^https?:\/\//i.test(node.audioSrc || '');
+        if (!node.audioFile && !hasCachedPublicUrl) return null;
+        return {
+            src: hasCachedPublicUrl ? node.audioSrc! : `local-audio://${node.id}`,
+            isVideo: false,
+            isAudio: true,
+            sourceNodeId: node.id,
+            audioFile: node.audioFile,
+            audioUrlExpiresAt: node.audioUrlExpiresAt,
+        };
+    }
+    const src = node.audioSrc || node.videoSrc || node.originalImageSrc || node.imageSrc;
     if (!src) return null;
-    return { src, isVideo: !!node.videoSrc };
+    return { src, isVideo: !!node.videoSrc, isAudio: !!node.audioSrc };
+};
+
+const canConnectNodes = (source: NodeData | undefined, target: NodeData | undefined): boolean => {
+    if (!source || !target || source.id === target.id) return false;
+    if (target.type === NodeType.ORIGINAL_IMAGE || target.type === NodeType.GROUP || target.type === NodeType.AUDIO) return false;
+    if (source.type === NodeType.AUDIO) return target.type === NodeType.TEXT_TO_VIDEO;
+    return true;
 };
 
 interface UseConnectionManagerProps {
@@ -47,7 +66,12 @@ export const useConnectionManager = ({
     const isSameInputList = (a: InputEntry[] | undefined, b: InputEntry[]): boolean => {
         if (!a || a.length !== b.length) return false;
         for (let i = 0; i < b.length; i++) {
-            if (a[i].src !== b[i].src || a[i].isVideo !== b[i].isVideo) {
+            if (a[i].src !== b[i].src ||
+                a[i].isVideo !== b[i].isVideo ||
+                a[i].isAudio !== b[i].isAudio ||
+                a[i].sourceNodeId !== b[i].sourceNodeId ||
+                a[i].audioFile !== b[i].audioFile ||
+                a[i].audioUrlExpiresAt !== b[i].audioUrlExpiresAt) {
                 return false;
             }
         }
@@ -67,6 +91,10 @@ export const useConnectionManager = ({
             targetList.push({
                 src: source.src,
                 isVideo: source.isVideo,
+                isAudio: source.isAudio,
+                sourceNodeId: source.sourceNodeId,
+                audioFile: source.audioFile,
+                audioUrlExpiresAt: source.audioUrlExpiresAt,
             });
         }
 
@@ -86,6 +114,10 @@ export const useConnectionManager = ({
     }, [inputsMap]);
 
     const createConnection = useCallback((sourceId: string, targetId: string) => {
+        const source = nodes.find(node => node.id === sourceId);
+        const target = nodes.find(node => node.id === targetId);
+        if (!canConnectNodes(source, target)) return;
+
         setConnections(prev => {
             if (prev.some(c => c.sourceId === sourceId && c.targetId === targetId)) {
                 return prev;
@@ -95,14 +127,16 @@ export const useConnectionManager = ({
         setDragMode('NONE');
         setTempConnection(null);
         setSuggestedNodes([]);
-    }, [setConnections, setDragMode, setTempConnection, setSuggestedNodes]);
+    }, [nodes, setConnections, setDragMode, setTempConnection, setSuggestedNodes]);
 
     const createConnections = useCallback((sourceIds: string[], targetId: string) => {
+        const target = nodes.find(node => node.id === targetId);
         const normalizedSourceIds = Array.from(
             new Set(
                 (sourceIds || [])
                     .map(id => String(id || '').trim())
                     .filter(id => !!id && id !== targetId)
+                    .filter(id => canConnectNodes(nodes.find(node => node.id === id), target))
             )
         );
 
@@ -129,7 +163,7 @@ export const useConnectionManager = ({
         setDragMode('NONE');
         setTempConnection(null);
         setSuggestedNodes([]);
-    }, [setConnections, setDragMode, setTempConnection, setSuggestedNodes]);
+    }, [nodes, setConnections, setDragMode, setTempConnection, setSuggestedNodes]);
 
     const removeConnection = useCallback((id: string) => {
         setConnections(prev => prev.filter(c => c.id !== id));

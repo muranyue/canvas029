@@ -6,7 +6,7 @@ import {
   FilePlus, FolderOpen, Save, Album, Key, Sliders, Database, ChevronRight, ChevronLeft,
   Film, Link, Crop, Camera, ScanFace, Monitor, Layers, Wand2, Check,
   BookOpen, ArrowRightLeft, Scan, User, Clapperboard, Play, Pause, Sparkles,
-  Sun, Moon, Globe, Cpu, Zap, LayoutGrid, Search, Map
+  Sun, Moon, Globe, Cpu, Zap, LayoutGrid, Search, Map, Music2, AudioLines
 } from 'lucide-react';
 
 export const Icons = {
@@ -15,5 +15,5 @@ export const Icons = {
   FilePlus, FolderOpen, Save, Album, Key, Sliders, Database, ChevronRight, ChevronLeft,
   Film, Link, Crop, Camera, ScanFace, Monitor, Layers, Wand2, Check,
   BookOpen, ArrowRightLeft, Scan, User, Clapperboard, Play, Pause, Sparkles,
-  Sun, Moon, Globe, Cpu, Zap, LayoutGrid, Search, Map
+  Sun, Moon, Globe, Cpu, Zap, LayoutGrid, Search, Map, Music2, AudioLines
 };

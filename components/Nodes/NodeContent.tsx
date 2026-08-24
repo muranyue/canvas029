@@ -1,11 +1,12 @@
 
 import React, { memo } from 'react';
-import { NodeData, NodeType } from '../../types';
+import { NodeData, NodeInputMedia, NodeType } from '../../types';
 import { TextToImageNode } from './TextToImageNode';
 import { TextToVideoNode } from './TextToVideoNode';
 import { OriginalImageNode } from './OriginalImageNode';
 import { CreativeDescNode } from './CreativeDescNode';
 import { GroupNode } from './GroupNode';
+import { AudioNode } from './AudioNode';
 
 interface NodeContentProps {
   data: NodeData;
@@ -13,7 +14,7 @@ interface NodeContentProps {
   onGenerate: (id: string, overrides?: Partial<NodeData>) => void;
   selected?: boolean;
   showControls?: boolean;
-  inputs?: { src: string, isVideo: boolean }[];
+  inputs?: NodeInputMedia[];
   onMaximize?: (id: string, media?: { url: string; type: 'image' | 'video' }) => void;
   onDownload?: (id: string) => void;
   onUploadToAssetLibrary?: (id: string) => void;
@@ -32,6 +33,8 @@ const NodeContentComponent: React.FC<NodeContentProps> = (props) => {
             return <TextToImageNode {...props} />;
         case NodeType.TEXT_TO_VIDEO:
             return <TextToVideoNode {...props} />;
+        case NodeType.AUDIO:
+            return <AudioNode {...props} />;
         case NodeType.ORIGINAL_IMAGE:
             return <OriginalImageNode {...props} />;
         case NodeType.CREATIVE_DESC:
@@ -52,8 +55,12 @@ export const NodeContent = memo(NodeContentComponent, (prev, next) => {
          if (prev.inputs?.length !== next.inputs?.length) return false;
          if (prev.inputs && next.inputs) { 
              for (let i = 0; i < prev.inputs.length; i++) { 
-                 if (prev.inputs[i].src !== next.inputs[i].src || 
-                     prev.inputs[i].isVideo !== next.inputs[i].isVideo) return false; 
+                if (prev.inputs[i].src !== next.inputs[i].src ||
+                    prev.inputs[i].isVideo !== next.inputs[i].isVideo ||
+                    prev.inputs[i].isAudio !== next.inputs[i].isAudio ||
+                    prev.inputs[i].sourceNodeId !== next.inputs[i].sourceNodeId ||
+                    prev.inputs[i].audioFile !== next.inputs[i].audioFile ||
+                    prev.inputs[i].audioUrlExpiresAt !== next.inputs[i].audioUrlExpiresAt) return false;
              } 
          }
     }
