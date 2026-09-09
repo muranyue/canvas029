@@ -40,6 +40,8 @@ export const IMAGE_MODEL_CAPABILITIES: Record<string, ImageModelRules> = {
     'Jmeng 4': { resolutions: ['2k', '4k'], ratios: DEFAULT_RATIOS },
     'Midjourney': { resolutions: ['1k'], ratios: DEFAULT_RATIOS },
     'GPT Image 2': { resolutions: ['1k', '2k', '4k'], ratios: GPT_IMAGE_2_RATIOS, supportsEdit: true, qualityOptions: ['low', 'medium', 'high'] },
+    'GPT Image 2.5 Flare': { resolutions: ['1k', '2k', '4k'], ratios: GPT_IMAGE_2_RATIOS, supportsEdit: true, qualityOptions: ['low', 'medium', 'high'] },
+    'GPT Image 2.5 Sunburst': { resolutions: ['1k', '2k', '4k'], ratios: GPT_IMAGE_2_RATIOS, supportsEdit: true, qualityOptions: ['low', 'medium', 'high'] },
     'Zimage': { resolutions: ['1k'], ratios: DEFAULT_RATIOS, hasPromptExtend: true },
     'Qwenedit': { resolutions: ['1k'], ratios: DEFAULT_RATIOS }
 };
@@ -49,7 +51,7 @@ export const getImageModelRules = (modelName: string): ImageModelRules => {
 };
 
 export const calculateImageSize = (aspectRatio: string, resolution: string, modelName: string): string => {
-  if (modelName === 'GPT Image 2') {
+  if (modelName === 'GPT Image 2' || modelName === 'GPT Image 2.5 Flare' || modelName === 'GPT Image 2.5 Sunburst') {
       const byResolution = GPT_IMAGE_2_SIZE_MAP[resolution] || GPT_IMAGE_2_SIZE_MAP['1k'];
       return byResolution[aspectRatio] || byResolution['1:1'];
   }

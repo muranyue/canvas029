@@ -1,5 +1,5 @@
 export { useCanvasState } from './useCanvasState';
-export { useNodeOperations, calculateImportDimensions } from './useNodeOperations';
+export { useNodeOperations, calculateImportDimensions, createDisplayImageSrc } from './useNodeOperations';
 export { useConnectionManager } from './useConnectionManager';
 export { useClipboard } from './useClipboard';
 export { useKeyboardShortcuts } from './useKeyboardShortcuts';

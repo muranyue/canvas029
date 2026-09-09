@@ -1,6 +1,6 @@
 import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import Sidebar from './components/Sidebar';
-import { CanvasTransform, Point, NodeData } from './types';
+import { CanvasTransform, Point, NodeData, NodeType } from './types';
 import { ThemeSwitcher } from './components/ThemeSwitcher';
 import { SettingsModal } from './components/Settings/SettingsModal';
 import { ContextMenu } from './components/ContextMenu';
@@ -8,6 +8,7 @@ import { QuickAddMenu } from './components/QuickAddMenu';
 import { NewWorkflowDialog } from './components/NewWorkflowDialog';
 import { PreviewModal } from './components/PreviewModal';
 import { CanvasArea } from './components/CanvasArea';
+import { ImageCropModal, ImageCropResult } from './components/ImageCropModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Sd2AssetLibraryModal } from './components/Sd2AssetLibraryModal';
 import {
@@ -18,6 +19,7 @@ import {
     useKeyboardShortcuts,
     useGrouping,
     useCanvasHandlers,
+    createDisplayImageSrc,
 } from './hooks';
 
 const App: React.FC = () => {
@@ -52,6 +54,7 @@ const CanvasWithSidebar: React.FC = () => {
     const [renderModeOverride, setRenderModeOverride] = useState<'AUTO' | 'FULL' | 'CULL'>('AUTO');
     const [draggingNodeIds, setDraggingNodeIds] = useState<Set<string>>(new Set());
     const [bulkConnectSourceIds, setBulkConnectSourceIds] = useState<Set<string> | null>(null);
+    const [cropTarget, setCropTarget] = useState<{ nodeId: string; source: string } | null>(null);
 
     // ========== Canvas State ==========
     const canvasState = useCanvasState();
@@ -83,6 +86,39 @@ const CanvasWithSidebar: React.FC = () => {
         selectedNodeIds, setSelectedNodeIds, updateNodeData, markInteractionActivity, screenToWorld, getInputImages, containerRef,
     });
     const { addNode, addAudioNodeFromFile, deleteNode, handleGenerate, handleMaximize, handleDownload, handleUploadToAssetLibrary, handleAlign, handleToolbarAction, generateId } = nodeOps;
+
+    const handleCrop = useCallback((nodeId: string) => {
+        const node = nodes.find(candidate => candidate.id === nodeId);
+        const source = node?.originalImageSrc || node?.imageSrc;
+        if (!node || !source) return;
+        setCropTarget({ nodeId, source });
+    }, [nodes]);
+
+    const handleCropComplete = useCallback(async (result: ImageCropResult) => {
+        if (!cropTarget) return;
+        const sourceNode = nodes.find(candidate => candidate.id === cropTarget.nodeId);
+        if (!sourceNode) throw new Error('The source image node no longer exists.');
+
+        const displaySrc = await createDisplayImageSrc(result.dataUrl);
+        const ratio = result.width / result.height;
+        const maxWidth = sourceNode.width || 320;
+        const maxHeight = sourceNode.height || 240;
+        const width = ratio >= maxWidth / maxHeight ? maxWidth : Math.max(120, Math.round(maxHeight * ratio));
+        const height = ratio >= maxWidth / maxHeight ? Math.max(120, Math.round(maxWidth / ratio)) : maxHeight;
+        const gap = 40;
+
+        addNode(NodeType.ORIGINAL_IMAGE, sourceNode.x + sourceNode.width + gap, sourceNode.y, {
+            width,
+            height,
+            title: `${sourceNode.title} - Crop`,
+            aspectRatio: `${result.width}:${result.height}`,
+            imageSrc: displaySrc,
+            originalImageSrc: result.dataUrl,
+            outputArtifacts: [displaySrc],
+            outputOriginalArtifacts: [result.dataUrl],
+        });
+        setCropTarget(null);
+    }, [addNode, createDisplayImageSrc, cropTarget, nodes]);
 
     const grouping = useGrouping({
         nodes, setNodes, selectedNodeIds, setSelectedNodeIds, nextGroupColor, setNextGroupColor, setShowColorPicker,
@@ -147,7 +183,7 @@ const CanvasWithSidebar: React.FC = () => {
             replaceImageRef, nodeToReplaceRef, draggingNodesRef, touchStartRef, spacePressed,
         },
         state: {
-            nodes, connections, transform, selectedNodeIds, selectedConnectionId, dragMode,
+            nodes, deletedNodes, connections, transform, selectedNodeIds, selectedConnectionId, dragMode,
             contextMenu, quickAddMenu, showColorPicker, desktopPlatform,
             setNodes, setConnections, setTransform, setDeletedNodes,
             setSelectedNodeIds, setSelectedConnectionId, setSelectionBox, setDragMode,
@@ -293,6 +329,7 @@ const CanvasWithSidebar: React.FC = () => {
                 getInputImages={getInputImages}
                 updateNodeData={updateNodeData}
                 handleGenerate={handleGenerate}
+                handleCrop={handleCrop}
                 handleMaximize={handleMaximize}
                 handleDownload={handleDownload}
                 handleUploadToAssetLibrary={handleUploadToAssetLibrary}
@@ -374,6 +411,15 @@ const CanvasWithSidebar: React.FC = () => {
                 <PreviewModal
                     previewMedia={previewMedia}
                     onClose={() => setPreviewMedia(null)}
+                />
+            )}
+
+            {cropTarget && (
+                <ImageCropModal
+                    source={cropTarget.source}
+                    isDark={isDark}
+                    onCancel={() => setCropTarget(null)}
+                    onConfirm={handleCropComplete}
                 />
             )}
 

@@ -180,6 +180,8 @@ const MinimapComponent: React.FC<MinimapProps> = ({ nodes, transform, viewportSi
             className={`relative rounded-lg overflow-hidden border shadow-xl backdrop-blur-sm transition-opacity duration-300 ${bgClass} ${className}`}
             style={{ width: MAP_WIDTH, height: MAP_HEIGHT }}
             onMouseDown={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+            data-interactive="true"
         >
             {/* Render Nodes */}
             {miniNodes.map(node => {

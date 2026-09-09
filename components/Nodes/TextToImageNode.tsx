@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { NodeData, NodeInputMedia } from '../../types';
 import { Icons } from '../Icons';
 import { getModelConfig, MODEL_REGISTRY } from '../../services/geminiService';
@@ -15,7 +15,10 @@ const normalizePromptInput = (value: string): string =>
         .replace(/\u200B/g, '')
         .replace(/\u00A0/g, ' ');
 
-const GPT_IMAGE_2_QUALITY_OPTIONS = ['low', 'medium', 'high'];
+const GPT_IMAGE_MODEL_GROUP = {
+    label: 'GPT Image',
+    items: ['GPT Image 2', 'GPT Image 2.5 Flare', 'GPT Image 2.5 Sunburst'],
+};
 
 // 使用纯 Selection/Range API 的 ContentEditablePromptInput - 不依赖 execCommand
 const ContentEditablePromptInput = React.forwardRef<PromptInputHandle, {
@@ -303,6 +306,7 @@ interface TextToImageNodeProps {
   selected?: boolean;
   showControls?: boolean;
   inputs?: NodeInputMedia[];
+  onCrop?: (id: string) => void;
   onMaximize?: (id: string, media?: { url: string; type: 'image' | 'video' }) => void;
   onDownload?: (id: string) => void;
   onUploadToAssetLibrary?: (id: string) => void;
@@ -312,7 +316,7 @@ interface TextToImageNodeProps {
 }
 
 export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
-    data, updateData, onGenerate, selected, showControls, inputs = [], onMaximize, onDownload, onUploadToAssetLibrary, onDelete, isDark = true, isSelecting
+    data, updateData, onGenerate, selected, showControls, inputs = [], onCrop, onMaximize, onDownload, onUploadToAssetLibrary, onDelete, isDark = true, isSelecting
 }) => {
     const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
     const [deferredInputs, setDeferredInputs] = useState(false);
@@ -421,13 +425,19 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
 
     // Get Rules for current model
     const currentModel = data.model || 'BananaPro';
+    const groupedImageModels = useMemo(() => {
+        const gptImageModels = ['GPT Image 2', 'GPT Image 2.5 Flare', 'GPT Image 2.5 Sunburst'];
+        const grouped = imageModels.filter(model => gptImageModels.includes(model));
+        const otherModels = imageModels.filter(model => !gptImageModels.includes(model));
+        return grouped.length > 0 ? [...otherModels, GPT_IMAGE_MODEL_GROUP] : imageModels;
+    }, [imageModels]);
     const handler = IMAGE_HANDLERS[currentModel] || IMAGE_HANDLERS['BananaPro']; // Fallback rules
     const rules = handler.rules;
     const supportedResolutions = rules.resolutions || ['1k'];
     const supportedRatios = rules.ratios || ['1:1', '16:9'];
     const qualityOptions = rules.qualityOptions || [];
     const canOptimize = !!rules.hasPromptExtend;
-    const isGptImage2 = currentModel === 'GPT Image 2';
+    const isGptImageFamily = currentModel === 'GPT Image 2' || currentModel === 'GPT Image 2.5 Flare' || currentModel === 'GPT Image 2.5 Sunburst';
 
     const handleRatioChange = (ratio: string) => {
         const currentShort = Math.min(data.width, data.height);
@@ -452,6 +462,7 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
     };
 
     const hasResult = !!data.imageSrc && !data.isLoading;
+    const canCrop = !!(data.originalImageSrc || data.imageSrc) && !data.isLoading;
     const canUploadToAssetLibrary = !!(data.originalImageSrc || data.imageSrc);
     const isUploadingAsset = !!data.isUploadingAsset;
     
@@ -459,14 +470,14 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
     useEffect(() => { 
         if (data.aspectRatio && !supportedRatios.includes(data.aspectRatio)) applyImmediateNodeUpdates({ aspectRatio: '1:1' }); 
         if (data.resolution && !supportedResolutions.includes(data.resolution)) applyImmediateNodeUpdates({ resolution: supportedResolutions[0] });
-        if (isGptImage2) {
+        if (isGptImageFamily) {
             if (!data.quality || !qualityOptions.includes(data.quality)) {
                 applyImmediateNodeUpdates({ quality: 'medium' });
             }
         } else if (data.quality) {
             applyImmediateNodeUpdates({ quality: undefined });
         }
-    }, [data.model, data.aspectRatio, data.resolution, data.quality, applyImmediateNodeUpdates, supportedRatios, supportedResolutions, isGptImage2, qualityOptions]);
+    }, [data.model, data.aspectRatio, data.resolution, data.quality, applyImmediateNodeUpdates, supportedRatios, supportedResolutions, isGptImageFamily, qualityOptions]);
 
     const containerBg = isDark ? 'bg-[#18181B]' : 'bg-white';
     const containerBorder = selected ? 'border-cyan-500 shadow-[0_0_0_1px_rgba(6,182,212,1)]' : (isDark ? 'border-zinc-800' : 'border-gray-200');
@@ -482,6 +493,7 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
         <div className="absolute bottom-full left-0 w-full mb-2 flex items-center justify-between pointer-events-auto" onMouseDown={(e) => e.stopPropagation()} data-interactive="true">
            <div className="flex items-center gap-2 pl-1"><LocalEditableTitle title={data.title} onUpdate={(t) => updateData(data.id, { title: t })} isDark={isDark} /></div>
            <div className={`flex gap-1 backdrop-blur-md rounded-lg p-1 border ${overlayToolbarBg}`} onMouseDown={(e) => e.stopPropagation()} data-interactive="true">
+               <button title="Crop" className={`p-1 rounded transition-colors ${!canCrop ? (isDark ? 'text-zinc-600 cursor-not-allowed' : 'text-gray-300 cursor-not-allowed') : (isDark ? 'hover:bg-zinc-800 hover:text-white' : 'hover:bg-gray-200 hover:text-black')}`} onClick={(e) => { e.stopPropagation(); if (canCrop) onCrop?.(data.id); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); if (canCrop) onCrop?.(data.id); }} disabled={!canCrop} data-interactive="true"><Icons.Crop size={12} /></button>
                <button title="Maximize" className={`p-1 rounded transition-colors ${isDark ? 'hover:bg-zinc-800 hover:text-white' : 'hover:bg-gray-200 hover:text-black'}`} onClick={(e) => { e.stopPropagation(); onMaximize?.(data.id); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); onMaximize?.(data.id); }} data-interactive="true"><Icons.Maximize2 size={12} /></button>
                <button title="Download" className={`p-1 rounded transition-colors ${isDark ? 'hover:bg-zinc-800 hover:text-white' : 'hover:bg-gray-200 hover:text-black'}`} onClick={(e) => { e.stopPropagation(); onDownload?.(data.id); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); onDownload?.(data.id); }} data-interactive="true"><Icons.Download size={12} /></button>
                <button title={isUploadingAsset ? "Uploading..." : "Upload Asset"} className={`p-1 rounded transition-colors ${(isUploadingAsset || !canUploadToAssetLibrary) ? (isDark ? 'text-zinc-600 cursor-not-allowed' : 'text-gray-300 cursor-not-allowed') : (isDark ? 'hover:bg-zinc-800 hover:text-cyan-300 text-zinc-300' : 'hover:bg-gray-200 hover:text-cyan-600 text-gray-500')}`} onClick={(e) => { e.stopPropagation(); if (!isUploadingAsset && canUploadToAssetLibrary) onUploadToAssetLibrary?.(data.id); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); if (!isUploadingAsset && canUploadToAssetLibrary) onUploadToAssetLibrary?.(data.id); }} disabled={isUploadingAsset || !canUploadToAssetLibrary} data-interactive="true">{isUploadingAsset ? <Icons.Loader2 size={12} className="animate-spin" /> : <Icons.Album size={12} />}</button>
@@ -565,12 +577,12 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
                       </div>
                       
                       <div className="flex items-center justify-between gap-2 h-7">
-                          <LocalCustomDropdown options={imageModels} value={data.model || 'BananaPro'} onChange={(val: any) => applyImmediateNodeUpdates({ model: val })} isOpen={activeDropdown === 'model'} onToggle={() => setActiveDropdown(activeDropdown === 'model' ? null : 'model')} onClose={() => setActiveDropdown(null)} width="w-[200px]" triggerWidth="w-[112px]" showOptionIcons isDark={isDark} />
+                          <LocalCustomDropdown options={groupedImageModels} value={data.model || 'BananaPro'} onChange={(val: any) => applyImmediateNodeUpdates({ model: val })} isOpen={activeDropdown === 'model'} onToggle={() => setActiveDropdown(activeDropdown === 'model' ? null : 'model')} onClose={() => setActiveDropdown(null)} width="w-[200px]" triggerWidth="w-[112px]" showOptionIcons isDark={isDark} />
                           <div className={`w-px h-3 ${dividerColor}`}></div>
                           <div className="flex items-center gap-1" data-interactive="true">
                               <LocalCustomDropdown icon={Icons.Crop} options={supportedRatios} value={data.aspectRatio || '1:1'} onChange={handleRatioChange} isOpen={activeDropdown === 'ratio'} onToggle={() => setActiveDropdown(activeDropdown === 'ratio' ? null : 'ratio')} onClose={() => setActiveDropdown(null)} isDark={isDark} />
                               <LocalCustomDropdown icon={Icons.Monitor} options={supportedResolutions} value={data.resolution || '1k'} onChange={(val: any) => applyImmediateNodeUpdates({ resolution: val })} isOpen={activeDropdown === 'res'} onToggle={() => setActiveDropdown(activeDropdown === 'res' ? null : 'res')} onClose={() => setActiveDropdown(null)} disabledOptions={['1k', '2k', '4k'].filter(r => !supportedResolutions.includes(r))} isDark={isDark} />
-                              {isGptImage2 && qualityOptions.length > 0 && (
+                              {isGptImageFamily && qualityOptions.length > 0 && (
                                   <LocalCustomDropdown icon={Icons.Sliders} options={qualityOptions} value={data.quality || 'medium'} onChange={(val: any) => applyImmediateNodeUpdates({ quality: val })} isOpen={activeDropdown === 'quality'} onToggle={() => setActiveDropdown(activeDropdown === 'quality' ? null : 'quality')} onClose={() => setActiveDropdown(null)} isDark={isDark} />
                               )}
                               <LocalCustomDropdown icon={Icons.Layers} options={[1, 2, 3, 4]} value={data.count || 1} onChange={(val: any) => applyImmediateNodeUpdates({ count: val })} isOpen={activeDropdown === 'count'} onToggle={() => setActiveDropdown(activeDropdown === 'count' ? null : 'count')} onClose={() => setActiveDropdown(null)} isDark={isDark} />

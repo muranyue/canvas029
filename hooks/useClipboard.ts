@@ -5,22 +5,27 @@ import { getCanvasMediaFileKind } from '../services/mode/video/sd2Assets';
 
 const generateId = () => Math.random().toString(36).substr(2, 9);
 
+// A native paste event can reach more than one listener during remounts.
+// Keep each event to one canvas import without affecting later paste actions.
+const handledPasteEvents = new WeakSet<ClipboardEvent>();
+
 const collectClipboardFiles = (clipboardData?: DataTransfer | null): File[] => {
     if (!clipboardData) return [];
 
-    const files: File[] = [];
-    const seen = new Set<string>();
-    const append = (file: File | null) => {
-        if (!file) return;
-        const key = `${file.name}|${file.type}|${file.size}|${file.lastModified}`;
-        if (seen.has(key)) return;
-        seen.add(key);
-        files.push(file);
-    };
+    // Browsers commonly expose one pasted file through both collections, but
+    // the File metadata is not guaranteed to match. Prefer files and use
+    // items only as a fallback for browsers that leave files empty.
+    const directFiles = Array.from(clipboardData.files || []);
+    if (directFiles.length > 0) return directFiles;
 
-    Array.from(clipboardData.files || []).forEach(append);
+    const files: File[] = [];
+    const seenFiles = new Set<File>();
     Array.from(clipboardData.items || []).forEach((item) => {
-        if (item.kind === 'file') append(item.getAsFile());
+        if (item.kind !== 'file') return;
+        const file = item.getAsFile();
+        if (!file || seenFiles.has(file)) return;
+        seenFiles.add(file);
+        files.push(file);
     });
     return files;
 };
@@ -147,6 +152,9 @@ export const useClipboard = ({
                               activeElement instanceof HTMLTextAreaElement || 
                               (activeElement as HTMLElement)?.isContentEditable;
         if (isInputFocused) return;
+
+        if (handledPasteEvents.has(e)) return;
+        handledPasteEvents.add(e);
 
         const files = collectClipboardFiles(e.clipboardData);
         let hasSystemMedia = false;

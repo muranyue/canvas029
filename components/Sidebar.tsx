@@ -259,20 +259,14 @@ const Sidebar: React.FC<SidebarProps> = ({
     desc?: string,
     active?: boolean
   }) => (
-    <div 
+    <button
+      type="button"
       className={`flex items-center gap-3 p-2 rounded-lg cursor-pointer transition-colors w-full group ${active ? (isDark ? 'bg-zinc-800/80' : 'bg-gray-100') : itemHover}`}
       onClick={(e) => {
         e.stopPropagation();
         onClick();
         // Close menu on mobile after selection
         if (window.innerWidth < 768) setActiveMenu(null);
-      }}
-      onTouchEnd={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        onClick();
-        // Close menu on mobile after selection
-        setActiveMenu(null);
       }}
     >
       <div className={`w-8 h-8 flex items-center justify-center border rounded-lg shadow-sm shrink-0 transition-colors ${active ? 'text-cyan-400 border-cyan-500/30' : (isDark ? 'bg-zinc-800 border-zinc-700 text-gray-400 group-hover:text-cyan-400' : 'bg-gray-50 border-gray-200 text-gray-400 group-hover:text-cyan-600')}`}>
@@ -283,7 +277,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         {desc && <span className="text-[10px] text-gray-500 group-hover:text-gray-400">{desc}</span>}
       </div>
       {active && <Icons.ChevronRight size={14} className="ml-auto text-cyan-500" />}
-    </div>
+    </button>
   );
 
   const renderHistoryContent = () => {

@@ -20,6 +20,7 @@ interface CanvasRefs {
 
 interface CanvasStateSetters {
     nodes: NodeData[];
+    deletedNodes: NodeData[];
     connections: Connection[];
     transform: CanvasTransform;
     selectedNodeIds: Set<string>;
@@ -63,6 +64,124 @@ interface CanvasOperations {
     createConnections: (sourceIds: string[], targetId: string) => void;
 }
 
+// Serialize each graph item separately so a large canvas does not exceed the
+// JavaScript maximum string length while building one monolithic JSON string.
+const serializeJsonArrayParts = <T,>(items: T[], label: string): BlobPart[] => {
+    const parts: BlobPart[] = ['['];
+
+    items.forEach((item, index) => {
+        let serialized: string | undefined;
+        try {
+            serialized = JSON.stringify(item);
+        } catch (error) {
+            const detail = error instanceof Error ? error.message : String(error);
+            throw new Error(`${label}[${index}] could not be serialized: ${detail}`);
+        }
+
+        if (serialized === undefined) {
+            throw new Error(`${label}[${index}] could not be serialized.`);
+        }
+
+        if (index > 0) parts.push(',');
+        parts.push(serialized);
+    });
+
+    parts.push(']');
+    return parts;
+};
+
+const serializeJsonObjectParts = (object: Record<string, string>, label: string): BlobPart[] => {
+    const entries = Object.entries(object);
+    const parts: BlobPart[] = ['{'];
+
+    entries.forEach(([key, value], index) => {
+        if (index > 0) parts.push(',');
+        let serializedValue: string | undefined;
+        try {
+            serializedValue = JSON.stringify(value);
+        } catch (error) {
+            const detail = error instanceof Error ? error.message : String(error);
+            throw new Error(`${label}.${key} could not be serialized: ${detail}`);
+        }
+        if (serializedValue === undefined) {
+            throw new Error(`${label}.${key} could not be serialized.`);
+        }
+        parts.push(JSON.stringify(key), ':', serializedValue);
+    });
+
+    parts.push('}');
+    return parts;
+};
+
+const WORKFLOW_MEDIA_FIELDS = ['imageSrc', 'originalImageSrc', 'videoSrc', 'audioSrc', 'outputArtifacts', 'outputOriginalArtifacts'] as const;
+type WorkflowMediaRef = { $mediaRef: string };
+
+const isWorkflowMediaRef = (value: unknown): value is WorkflowMediaRef => (
+    !!value && typeof value === 'object' && '$mediaRef' in value &&
+    typeof (value as { $mediaRef?: unknown }).$mediaRef === 'string'
+);
+
+const createWorkflowMediaSerializer = (nodes: NodeData[], deletedNodes: NodeData[]) => {
+    const mediaIds = new Map<string, string>();
+    const media: Record<string, string> = {};
+    let nextMediaId = 1;
+
+    const getMediaRef = (value: string): WorkflowMediaRef => {
+        let id = mediaIds.get(value);
+        if (!id) {
+            id = `media-${nextMediaId++}`;
+            mediaIds.set(value, id);
+            media[id] = value;
+        }
+        return { $mediaRef: id };
+    };
+
+    const serializeNode = (node: NodeData): Record<string, unknown> => {
+        const serialized: Record<string, unknown> = { ...node };
+        // File objects cannot be restored from JSON; keep filename metadata only.
+        delete serialized.audioFile;
+
+        for (const field of WORKFLOW_MEDIA_FIELDS) {
+            const value = node[field as keyof NodeData];
+            if (typeof value === 'string' && value.length > 0) {
+                serialized[field] = getMediaRef(value);
+            } else if (Array.isArray(value)) {
+                serialized[field] = value.map((item) => (
+                    typeof item === 'string' && item.length > 0 ? getMediaRef(item) : item
+                ));
+            }
+        }
+        return serialized;
+    };
+
+    return {
+        media,
+        nodes: nodes.map(serializeNode),
+        deletedNodes: deletedNodes.map(serializeNode),
+    };
+};
+
+const restoreWorkflowMedia = (items: unknown, media: unknown): NodeData[] => {
+    if (!Array.isArray(items)) return [];
+    const mediaMap = media && typeof media === 'object' ? media as Record<string, unknown> : {};
+    const resolve = (value: unknown): unknown => {
+        if (!isWorkflowMediaRef(value)) return value;
+        const restored = mediaMap[value.$mediaRef];
+        return typeof restored === 'string' ? restored : '';
+    };
+
+    return items.map((rawItem) => {
+        if (!rawItem || typeof rawItem !== 'object') return rawItem as NodeData;
+        const node = { ...(rawItem as Record<string, unknown>) };
+        for (const field of WORKFLOW_MEDIA_FIELDS) {
+            const value = node[field];
+            if (isWorkflowMediaRef(value)) node[field] = resolve(value);
+            else if (Array.isArray(value)) node[field] = value.map(resolve);
+        }
+        return node as unknown as NodeData;
+    });
+};
+
 export interface UseCanvasHandlersProps {
     refs: CanvasRefs;
     state: CanvasStateSetters;
@@ -77,7 +196,7 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
     } = refs;
 
     const {
-        nodes, connections, transform, selectedNodeIds, selectedConnectionId, dragMode,
+        nodes, deletedNodes, connections, transform, selectedNodeIds, selectedConnectionId, dragMode,
         contextMenu, quickAddMenu, showColorPicker, bulkConnectSourceIds, desktopPlatform,
         setNodes, setConnections, setTransform, setDeletedNodes,
         setSelectedNodeIds, setSelectedConnectionId, setSelectionBox, setDragMode,
@@ -102,7 +221,10 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
     const pendingSingleNodeGroupJoinRef = useRef<string | null>(null);
 
     useEffect(() => {
-        transformLiveRef.current = transform;
+        // Do not overwrite a newer wheel value waiting for the RAF flush.
+        if (pendingTransformRef.current === null) {
+            transformLiveRef.current = transform;
+        }
     }, [transform]);
 
     // Snap zoom ratio to stable steps to reduce text/icon blur at problematic fractional scales.
@@ -125,6 +247,14 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
         if (transformRafRef.current !== null) return;
         transformRafRef.current = window.requestAnimationFrame(flushScheduledTransform);
     }, [flushScheduledTransform]);
+
+    const cancelScheduledTransform = useCallback(() => {
+        pendingTransformRef.current = null;
+        if (transformRafRef.current !== null) {
+            window.cancelAnimationFrame(transformRafRef.current);
+            transformRafRef.current = null;
+        }
+    }, []);
 
     const flushScheduledNodeDrag = useCallback(() => {
         nodeDragRafRef.current = null;
@@ -309,30 +439,61 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
     }, [quickAddMenu, nodes, addNode, setConnections, generateId, setQuickAddMenu]);
 
     // ========== Workflow Handlers ==========
-    const handleSaveWorkflow = useCallback(() => {
-        const workflowData = { nodes, connections, transform, version: "1.0" };
-        const blob = new Blob([JSON.stringify(workflowData, null, 2)], { type: "application/json" });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `workflow-${Date.now()}.aistudio-flow`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-    }, [nodes, connections, transform]);
+    const handleSaveWorkflow = useCallback((): boolean => {
+        let stage = 'prepare workflow data';
+        try {
+            const mediaData = createWorkflowMediaSerializer(nodes, deletedNodes);
+            stage = 'serialize workflow data';
+            const workflowParts: BlobPart[] = ['{"nodes":'];
+            workflowParts.push(...serializeJsonArrayParts(mediaData.nodes, 'nodes'));
+            workflowParts.push(',"connections":');
+            workflowParts.push(...serializeJsonArrayParts(connections, 'connections'));
+            workflowParts.push(',"transform":');
+            workflowParts.push(JSON.stringify(transform));
+            workflowParts.push(',"deletedNodes":');
+            workflowParts.push(...serializeJsonArrayParts(mediaData.deletedNodes, 'deletedNodes'));
+            workflowParts.push(',"media":');
+            workflowParts.push(...serializeJsonObjectParts(mediaData.media, 'media'));
+            workflowParts.push(',"version":"1.2"}');
+
+            stage = 'create download file';
+            const blob = new Blob(workflowParts, { type: "application/json" });
+
+            // Keep the Blob URL alive briefly so browsers can begin the download before cleanup.
+            stage = 'create download URL';
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `workflow-${Date.now()}.aistudio-flow`;
+            link.style.display = 'none';
+
+            stage = 'start download';
+            document.body.appendChild(link);
+            link.click();
+            window.setTimeout(() => {
+                link.remove();
+                URL.revokeObjectURL(url);
+            }, 1000);
+            return true;
+        } catch (error) {
+            const detail = error instanceof Error ? error.message : String(error);
+            console.error('Failed to save workflow', { stage, error, nodeCount: nodes.length, connectionCount: connections.length });
+            alert(`Failed to save workflow during ${stage}: ${detail}. The canvas was not cleared.`);
+            return false;
+        }
+    }, [nodes, connections, transform, deletedNodes]);
 
     const handleConfirmNew = useCallback((shouldSave: boolean) => {
-        if (shouldSave) handleSaveWorkflow();
-        const withContent = nodes.filter(n => n.imageSrc || n.originalImageSrc || n.videoSrc || n.audioSrc || n.audioFile);
-        if (withContent.length > 0) setDeletedNodes(prev => [...prev, ...withContent]);
+        if (shouldSave && !handleSaveWorkflow()) return;
+        cancelScheduledTransform();
+        setDeletedNodes([]);
         setNodes([]);
         setConnections([]);
         setTransform({ x: 0, y: 0, k: 1 });
         setShowNewWorkflowDialog(false);
         setSelectedNodeIds(new Set());
         setSelectionBox(null);
-    }, [handleSaveWorkflow, nodes, setDeletedNodes, setNodes, setConnections, setTransform, setShowNewWorkflowDialog, setSelectedNodeIds, setSelectionBox]);
+    }, [cancelScheduledTransform, handleSaveWorkflow, setDeletedNodes, setNodes, setConnections, setTransform, setShowNewWorkflowDialog, setSelectedNodeIds, setSelectionBox]);
 
     const handleLoadWorkflow = useCallback((e: any) => {
         const file = e.target.files?.[0];
@@ -342,15 +503,20 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
             try {
                 const data = JSON.parse(event.target?.result as string);
                 if (data.nodes && data.connections) {
-                    setNodes(data.nodes);
+                    setNodes(restoreWorkflowMedia(data.nodes, data.media));
                     setConnections(data.connections);
-                    if (data.transform) setTransform(data.transform);
+                    // Workflows saved before history support intentionally open with an empty history.
+                    setDeletedNodes(restoreWorkflowMedia(data.deletedNodes, data.media));
+                    if (data.transform) {
+                        cancelScheduledTransform();
+                        setTransform(data.transform);
+                    }
                 }
             } catch (err) { console.error(err); alert("Invalid workflow file"); }
         };
         reader.readAsText(file);
         e.target.value = '';
-    }, [setNodes, setConnections, setTransform]);
+    }, [cancelScheduledTransform, setNodes, setConnections, setDeletedNodes, setTransform]);
 
     // ========== Asset Import ==========
     const handleImportAsset = useCallback((e: any) => {
@@ -482,13 +648,19 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
     }, [scheduleTransform, containerRef]);
 
     const handleWheel = useCallback((e: any) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('button, input, textarea, select, [contenteditable="true"], [data-interactive="true"]')) return;
+        if (!e.deltaY) return;
+
+        e.preventDefault();
+        e.stopPropagation();
         markInteractionActivity();
         const baseTransform = transformLiveRef.current;
-        if (e.ctrlKey || e.metaKey) e.preventDefault();
         const zoomIntensity = 0.1;
         const direction = e.deltaY > 0 ? -1 : 1;
         const newK = snapZoomScale(baseTransform.k + direction * zoomIntensity);
-        const rect = containerRef.current!.getBoundingClientRect();
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (!rect) return;
         const worldX = (e.clientX - rect.left - baseTransform.x) / baseTransform.k;
         const worldY = (e.clientY - rect.top - baseTransform.y) / baseTransform.k;
         scheduleTransform({ x: (e.clientX - rect.left) - worldX * newK, y: (e.clientY - rect.top) - worldY * newK, k: newK });

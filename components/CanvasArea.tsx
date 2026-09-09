@@ -28,6 +28,7 @@ interface CanvasNodeItemProps {
     isSelecting: boolean;
     updateNodeData: (id: string, updates: Partial<NodeData>) => void;
     handleGenerate: (id: string, overrides?: Partial<NodeData>) => void;
+    handleCrop: (id: string) => void;
     handleMaximize: (id: string, setPreviewMedia: any, media?: { url: string; type: 'image' | 'video' }) => void;
     handleDownload: (id: string) => void;
     handleUploadToAssetLibrary: (id: string) => void;
@@ -57,6 +58,7 @@ const CanvasNodeItem = React.memo(({
     isSelecting,
     updateNodeData,
     handleGenerate,
+    handleCrop,
     handleMaximize,
     handleDownload,
     handleUploadToAssetLibrary,
@@ -116,6 +118,7 @@ const CanvasNodeItem = React.memo(({
             selected={selected}
             showControls={showControls}
             inputs={inputs}
+            onCrop={handleCrop}
             onMaximize={(id, media) => handleMaximize(id, setPreviewMedia, media)}
             onDownload={handleDownload}
             onUploadToAssetLibrary={handleUploadToAssetLibrary}
@@ -166,6 +169,7 @@ interface CanvasAreaProps {
     getInputImages: (nodeId: string) => NodeInputMedia[];
     updateNodeData: (id: string, updates: Partial<NodeData>) => void;
     handleGenerate: (id: string, overrides?: Partial<NodeData>) => void;
+    handleCrop: (id: string) => void;
     handleMaximize: (id: string, setPreviewMedia: any) => void;
     handleDownload: (id: string) => void;
     handleUploadToAssetLibrary: (id: string) => void;
@@ -218,7 +222,7 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
     selectedNodeIds, selectedConnectionId, selectionBox, dragMode, bulkConnectSourceIds,
     draggingNodeIds, tempConnection, suggestedNodes, showMinimap, showColorPicker, nextGroupColor,
     viewportSize, isDark,
-    getInputImages, updateNodeData, handleGenerate, handleMaximize, handleDownload, handleUploadToAssetLibrary,
+    getInputImages, updateNodeData, handleGenerate, handleCrop, handleMaximize, handleDownload, handleUploadToAssetLibrary,
     handleToolbarAction, handleUpload, deleteNode, setPreviewMedia, setSelectedConnectionId, setShowColorPicker,
     removeConnection, setShowMinimap,
     handleGroupSelection, handleUngroup, handleGroupColorChange, setBulkConnectSourceIds, getSelectionCenter,
@@ -287,6 +291,7 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
     }, [singleSelectedNodeId, dragMode]);
     const stableUpdateNodeData = useStableCallback(updateNodeData);
     const stableHandleGenerate = useStableCallback(handleGenerate);
+    const stableHandleCrop = useStableCallback(handleCrop);
     const stableHandleMaximize = useStableCallback(handleMaximize);
     const stableHandleDownload = useStableCallback(handleDownload);
     const stableHandleUploadToAssetLibrary = useStableCallback(handleUploadToAssetLibrary);
@@ -361,6 +366,7 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
                             isSelecting={isSelecting && isNodeSelected}
                             updateNodeData={stableUpdateNodeData}
                             handleGenerate={stableHandleGenerate}
+                            handleCrop={stableHandleCrop}
                             handleMaximize={stableHandleMaximize}
                             handleDownload={stableHandleDownload}
                             handleUploadToAssetLibrary={stableHandleUploadToAssetLibrary}

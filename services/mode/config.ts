@@ -51,6 +51,22 @@ export const MODEL_REGISTRY: Record<string, ModelDef> = {
       defaultEndpoint: 'https://duomiapi.com/v1/images/generations?async=true',
       defaultQueryEndpoint: '/v1/tasks/{id}'
   },
+  'GPT Image 2.5 Flare': {
+      id: 'gpt-image-2.5-flare',
+      name: 'GPT Image 2.5 Flare',
+      type: 'IMAGE_GEN',
+      category: 'IMAGE',
+      defaultEndpoint: 'https://duomiapi.com/v1/images/generations?async=true',
+      defaultQueryEndpoint: '/v1/tasks/{id}'
+  },
+  'GPT Image 2.5 Sunburst': {
+      id: 'gpt-image-2.5-sunburst',
+      name: 'GPT Image 2.5 Sunburst',
+      type: 'IMAGE_GEN',
+      category: 'IMAGE',
+      defaultEndpoint: 'https://duomiapi.com/v1/images/generations?async=true',
+      defaultQueryEndpoint: '/v1/tasks/{id}'
+  },
   'Zimage': { id: 'z-image-turbo', name: 'Qwen Zimage', type: 'IMAGE_GEN', category: 'IMAGE', defaultEndpoint: '/v1/images/generations' },
   'Qwenedit': { id: 'qwen-image-edit-2509', name: 'Qwen Edit', type: 'IMAGE_GEN', category: 'IMAGE', defaultEndpoint: '/v1/images/generations' },
 
