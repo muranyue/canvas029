@@ -3,9 +3,9 @@ import { ModelConfig } from "../types";
 import { fetchThirdParty, constructUrl } from "../network";
 import { uploadImageSourceToImgbb } from "./sd2Assets";
 
-const MINMAX_H3_TEXT_ENDPOINT = '/api/v1/comfyui/comfyui_workflow/minimax_h3_lightx2v_no_pic';
-const MINMAX_H3_START_END_ENDPOINT = '/api/v1/comfyui/comfyui_workflow/minimax_h3_lightx2v';
-const MINMAX_H3_MULTI_ENDPOINT = '/api/v1/comfyui/comfyui_workflow/minimax_h3_image_audio_to_video_v2_15s';
+const MINMAX_H3_TEXT_ENDPOINT = '/api/v1/comfyui/comfyui_workflow/minimax_h3_zm_u24';
+const MINMAX_H3_START_END_ENDPOINT = '/api/v1/comfyui/comfyui_workflow/minimax_h3_zm_u24';
+const MINMAX_H3_MULTI_ENDPOINT = '/api/v1/comfyui/comfyui_workflow/minimax_h3_zm_u24';
 const MINMAX_H3_QUERY_ENDPOINT = '/api/v1/comfyui/comfyui_workflow/result/{task_id}';
 const MINMAX_H3_POLL_INTERVAL_MS = 3000;
 const MINMAX_H3_MAX_POLL_ATTEMPTS = 300;
@@ -197,7 +197,7 @@ export const generateMinimaxH3Video = async (
         });
     }
 
-    const createUrl = constructUrl(config.baseUrl || 'https://autodl.art', endpoint);
+    const createUrl = constructUrl(config.baseUrl || 'https://www.autodl.art', endpoint);
     const createResponse = await fetchAutodlJson(createUrl, 'POST', config, payload, 180000);
     const taskId = createResponse?.data?.task_id || createResponse?.task_id || createResponse?.data?.id || createResponse?.id;
     if (!taskId) throw new Error('Minmax H3 create task did not return task_id.');
@@ -206,7 +206,7 @@ export const generateMinimaxH3Video = async (
     const queryPath = queryTemplate
         .replace(/\{task_id\}/g, encodeURIComponent(String(taskId)))
         .replace(/\{id\}/g, encodeURIComponent(String(taskId)));
-    const queryUrl = constructUrl(config.baseUrl || 'https://autodl.art', queryPath);
+    const queryUrl = constructUrl(config.baseUrl || 'https://www.autodl.art', queryPath);
 
     for (let attempt = 0; attempt < MINMAX_H3_MAX_POLL_ATTEMPTS; attempt++) {
         await new Promise(resolve => window.setTimeout(resolve, MINMAX_H3_POLL_INTERVAL_MS));

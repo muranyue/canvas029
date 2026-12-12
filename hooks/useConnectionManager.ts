@@ -8,6 +8,7 @@ const generateId = () => Math.random().toString(36).substr(2, 9);
 const getPrimaryConnectedMedia = (node: NodeData): InputEntry | null => {
     // Downstream connections should only consume one "main" media item per node.
     // For images we prefer the original-resolution source of the current primary image.
+    const title = node.title || node.audioFileName || undefined;
     if (node.type === NodeType.AUDIO) {
         const hasCachedPublicUrl = /^https?:\/\//i.test(node.audioSrc || '');
         if (!node.audioFile && !hasCachedPublicUrl) return null;
@@ -15,6 +16,7 @@ const getPrimaryConnectedMedia = (node: NodeData): InputEntry | null => {
             src: hasCachedPublicUrl ? node.audioSrc! : `local-audio://${node.id}`,
             isVideo: false,
             isAudio: true,
+            title,
             sourceNodeId: node.id,
             audioFile: node.audioFile,
             audioUrlExpiresAt: node.audioUrlExpiresAt,
@@ -22,7 +24,7 @@ const getPrimaryConnectedMedia = (node: NodeData): InputEntry | null => {
     }
     const src = node.audioSrc || node.videoSrc || node.originalImageSrc || node.imageSrc;
     if (!src) return null;
-    return { src, isVideo: !!node.videoSrc, isAudio: !!node.audioSrc };
+    return { src, isVideo: !!node.videoSrc, isAudio: !!node.audioSrc, title };
 };
 
 const canConnectNodes = (source: NodeData | undefined, target: NodeData | undefined): boolean => {
@@ -69,6 +71,8 @@ export const useConnectionManager = ({
             if (a[i].src !== b[i].src ||
                 a[i].isVideo !== b[i].isVideo ||
                 a[i].isAudio !== b[i].isAudio ||
+                a[i].title !== b[i].title ||
+                a[i].connectionId !== b[i].connectionId ||
                 a[i].sourceNodeId !== b[i].sourceNodeId ||
                 a[i].audioFile !== b[i].audioFile ||
                 a[i].audioUrlExpiresAt !== b[i].audioUrlExpiresAt) {
@@ -92,6 +96,8 @@ export const useConnectionManager = ({
                 src: source.src,
                 isVideo: source.isVideo,
                 isAudio: source.isAudio,
+                title: source.title,
+                connectionId: conn.id,
                 sourceNodeId: source.sourceNodeId,
                 audioFile: source.audioFile,
                 audioUrlExpiresAt: source.audioUrlExpiresAt,

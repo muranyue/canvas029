@@ -41,9 +41,9 @@ export const LocalEditableTitle: React.FC<{ title: string; onUpdate: (newTitle: 
     const displayBg = isDark ? 'text-gray-300 hover:border-zinc-700 bg-[#1A1D21]/50' : 'text-gray-700 hover:border-gray-300 bg-white/50';
 
     return isEditing ? (
-        <input ref={inputRef} type="text" value={editValue} onChange={(e) => setEditValue(e.target.value)} onBlur={handleBlur} onKeyDown={(e) => { if (e.key === 'Enter') handleBlur(); if (e.key === 'Escape') { setEditValue(title); setIsEditing(false); } }} className={`${inputBg} border rounded px-2 py-0.5 outline-none w-[140px] text-xs font-bold`} onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()} data-interactive="true" />
+        <input ref={inputRef} type="text" value={editValue} onChange={(e) => setEditValue(e.target.value)} onBlur={handleBlur} onKeyDown={(e) => { if (e.key === 'Enter') handleBlur(); if (e.key === 'Escape') { setEditValue(title); setIsEditing(false); } }} className={`${inputBg} border rounded-lg px-2.5 py-1 outline-none w-[220px] text-base font-semibold`} onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()} onTouchStart={(e) => e.stopPropagation()} data-interactive="true" />
     ) : (
-        <div className={`${displayBg} font-bold text-xs px-2 py-0.5 rounded cursor-text border border-transparent truncate max-w-[140px]`} onDoubleClick={(e) => { e.stopPropagation(); setIsEditing(true); setEditValue(title); }} onMouseDown={(e) => e.stopPropagation()} onTouchStart={handleTap} title={title} data-interactive="true">{title}</div>
+        <div className={`${displayBg} font-semibold text-base px-2.5 py-1 rounded-lg cursor-text border border-transparent truncate max-w-[240px]`} onDoubleClick={(e) => { e.stopPropagation(); setIsEditing(true); setEditValue(title); }} onMouseDown={(e) => e.stopPropagation()} onTouchStart={handleTap} title={title} data-interactive="true">{title}</div>
     );
 };
 
@@ -135,7 +135,7 @@ export const LocalCustomDropdown = ({
     const hoverClass = isDark ? 'hover:bg-white/5' : 'hover:bg-gray-100';
     const iconColor = isDark ? 'text-zinc-500 group-hover:text-zinc-300' : 'text-gray-400 group-hover:text-gray-600';
     const optionHover = isDark ? 'hover:bg-zinc-800 hover:text-gray-200' : 'hover:bg-gray-100 hover:text-gray-900';
-    const activeItem = isDark ? 'bg-cyan-500/10 text-cyan-400' : 'bg-cyan-50 text-cyan-600';
+    const activeItem = isDark ? 'bg-lime-500/10 text-lime-400' : 'bg-lime-50 text-lime-600';
     const flyoutBg = isDark ? 'bg-[#1A1D21] border-zinc-700' : 'bg-white border-gray-200';
     // Hovered group should temporarily override the pinned group so the flyout
     // follows the pointer, then fall back to the pinned group when hover leaves.
@@ -149,7 +149,7 @@ export const LocalCustomDropdown = ({
 
     // Calculate dynamic class for AspectRatioIcon in Trigger to match other icons
     const ratioIconClass = isOpen 
-        ? 'border-cyan-400' 
+        ? 'border-lime-400' 
         : (isDark ? 'border-zinc-500 group-hover:border-zinc-300' : 'border-gray-400 group-hover:border-gray-600');
     const showBrandIcons = showOptionIcons && !isRatioValue;
     const panelWidthClass = showOptionIcons ? `${width} min-w-[190px] max-w-[280px]` : `${width} min-w-[120px]`;
@@ -175,10 +175,10 @@ export const LocalCustomDropdown = ({
                         className={isOpen ? 'opacity-100' : 'opacity-90'}
                     />
                 ) : (
-                    Icon && <Icon size={13} className={`transition-colors ${isOpen ? 'text-cyan-400' : iconColor}`} />
+                    Icon && <Icon size={13} className={`transition-colors ${isOpen ? 'text-lime-400' : iconColor}`} />
                 )}
                 <span title={String(value ?? '')} className={`text-[10px] font-medium transition-colors select-none ${isOpen ? (isDark ? 'text-gray-200' : 'text-gray-900') : (isDark ? 'text-zinc-400 group-hover:text-zinc-200' : 'text-gray-500 group-hover:text-gray-700')} ${triggerTextClass}`}>{value}</span>
-                {!Icon && !isRatioValue && <Icons.ChevronRight size={10} className={`transition-all duration-200 ${isOpen ? 'rotate-[-90deg] text-cyan-400' : `rotate-90 ${isDark ? 'text-zinc-600 group-hover:text-zinc-400' : 'text-gray-400 group-hover:text-gray-600'}`}`} />}
+                {!Icon && !isRatioValue && <Icons.ChevronRight size={10} className={`transition-all duration-200 ${isOpen ? 'rotate-[-90deg] text-lime-400' : `rotate-90 ${isDark ? 'text-zinc-600 group-hover:text-zinc-400' : 'text-gray-400 group-hover:text-gray-600'}`}`} />}
             </div>
 
             {isOpen && (
@@ -195,7 +195,7 @@ export const LocalCustomDropdown = ({
                             // Dynamic class for list item AspectRatioIcon
                             let itemRatioClass = '';
                             if (isSelected || isGroupActive || containsSelection) {
-                                itemRatioClass = isDark ? 'border-cyan-400' : 'border-cyan-600';
+                                itemRatioClass = isDark ? 'border-lime-400' : 'border-lime-600';
                             } else {
                                 itemRatioClass = isDark ? 'border-zinc-500 group-hover/item:border-zinc-300' : 'border-gray-400 group-hover/item:border-gray-600';
                             }
@@ -209,7 +209,7 @@ export const LocalCustomDropdown = ({
                                             : (isSelected || isGroupActive
                                                 ? activeItem 
                                                 : (containsSelection 
-                                                    ? (isDark ? 'text-cyan-400' : 'text-cyan-600') + ` ${optionHover}`
+                                                    ? (isDark ? 'text-lime-400' : 'text-lime-600') + ` ${optionHover}`
                                                     : (isDark ? 'text-zinc-400' : 'text-gray-500') + ` ${optionHover}`
                                                   )
                                             )
@@ -249,8 +249,8 @@ export const LocalCustomDropdown = ({
                                         )}
                                         <span className="whitespace-nowrap pr-2">{label}</span>
                                     </div>
-                                    {isSelected && <Icons.Check size={10} className="text-cyan-400 shrink-0 ml-2" />}
-                                    {isGroup && <Icons.ChevronRight size={10} className={`shrink-0 ml-2 ${isGroupActive ? 'text-cyan-400' : (isDark ? 'text-zinc-600' : 'text-gray-300')}`} />}
+                                    {isSelected && <Icons.Check size={10} className="text-lime-400 shrink-0 ml-2" />}
+                                    {isGroup && <Icons.ChevronRight size={10} className={`shrink-0 ml-2 ${isGroupActive ? 'text-lime-400' : (isDark ? 'text-zinc-600' : 'text-gray-300')}`} />}
                                 </div>
                             );
                         })}
@@ -291,7 +291,7 @@ export const LocalCustomDropdown = ({
                                                 )}
                                                 <span className="whitespace-nowrap">{subItem}</span>
                                             </div>
-                                            {isSubSelected && <Icons.Check size={10} className="text-cyan-400 shrink-0 ml-2" />}
+                                            {isSubSelected && <Icons.Check size={10} className="text-lime-400 shrink-0 ml-2" />}
                                         </div>
                                     );
                                 })}
@@ -322,7 +322,7 @@ export const LocalThumbnailItem = memo(({ src, index, isDark }: { src: string, i
     }, [src]);
 
     return (
-        <div className={`relative w-[48px] h-[48px] flex-shrink-0 border rounded-lg overflow-hidden shadow-sm group/thumb cursor-pointer hover:border-cyan-500/50 transition-colors ${isDark ? 'border-zinc-700 bg-black/40' : 'border-gray-300 bg-gray-100'}`}>
+        <div className={`relative w-[48px] h-[48px] flex-shrink-0 border rounded-lg overflow-hidden shadow-sm group/thumb cursor-pointer hover:border-lime-500/50 transition-colors ${isDark ? 'border-zinc-700 bg-black/40' : 'border-gray-300 bg-gray-100'}`}>
             <div className={`absolute inset-0 ${isDark ? 'bg-zinc-800/50' : 'bg-gray-200'}`} />
             <img ref={imgRef} src={src} className="absolute inset-0 w-full h-full object-cover will-change-[clip-path]" draggable={false} decoding="async" onLoad={() => setLoaded(true)} onError={() => setLoaded(true)} style={{ clipPath: loaded ? 'inset(0 0 0% 0)' : 'inset(0 0 100% 0)', opacity: loaded ? 1 : 0, transition: instant ? 'none' : 'clip-path 0.8s ease-out, opacity 0.3s ease-in' }} />
             <div className="absolute top-0 right-0 bg-black/60 backdrop-blur-sm text-white text-[9px] font-bold px-1.5 rounded-bl z-10">{index + 1}</div>
@@ -464,14 +464,14 @@ export const LocalMediaStack: React.FC<{ data: NodeData, updateData: any, curren
                     const isMain = index === 0;
                     const isVideo = entry.isVideo;
                     return (
-                      <div key={entry.displaySrc + index} className={`relative h-full rounded-xl border ${isDark ? 'border-zinc-800 bg-black' : 'border-gray-200 bg-white'} overflow-hidden shadow-2xl flex-shrink-0 group/card ${isMain ? 'ring-2 ring-cyan-500/50' : ''}`} style={{ width: data.width }}>
+                      <div key={entry.displaySrc + index} className={`relative h-full rounded-xl border ${isDark ? 'border-zinc-800 bg-black' : 'border-gray-200 bg-white'} overflow-hidden shadow-2xl flex-shrink-0 group/card ${isMain ? 'ring-2 ring-lime-500/50' : ''}`} style={{ width: data.width }}>
                            {isVideo ? (
                                <video src={entry.displaySrc} className="w-full h-full object-cover" controls={isMain} muted loop playsInline preload="metadata" />
                            ) : (
                                <img src={entry.displaySrc} className={`w-full h-full object-contain ${isDark ? 'bg-[#09090b]' : 'bg-gray-50'}`} draggable={false} onMouseDown={(e) => e.preventDefault()} />
                            )}
                            <div className="absolute bottom-2 right-2 flex items-center gap-1.5 z-20 pointer-events-auto">
-                               {!isMain && <button className="h-6 px-2 bg-black/40 hover:bg-black/60 backdrop-blur-md border border-white/10 rounded-md text-[9px] font-bold text-white transition-colors flex items-center gap-1 shadow-sm" onClick={(e) => { e.stopPropagation(); updateData(data.id, isVideo ? { videoSrc: entry.displaySrc, isStackOpen: false } : { imageSrc: entry.displaySrc, originalImageSrc: entry.originalSrc, isStackOpen: false }); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); updateData(data.id, isVideo ? { videoSrc: entry.displaySrc, isStackOpen: false } : { imageSrc: entry.displaySrc, originalImageSrc: entry.originalSrc, isStackOpen: false }); }} data-interactive="true"><Icons.Check size={10} className="text-cyan-400" /><span>Main</span></button>}
+                               {!isMain && <button className="h-6 px-2 bg-black/40 hover:bg-black/60 backdrop-blur-md border border-white/10 rounded-md text-[9px] font-bold text-white transition-colors flex items-center gap-1 shadow-sm" onClick={(e) => { e.stopPropagation(); updateData(data.id, isVideo ? { videoSrc: entry.displaySrc, isStackOpen: false } : { imageSrc: entry.displaySrc, originalImageSrc: entry.originalSrc, isStackOpen: false }); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); updateData(data.id, isVideo ? { videoSrc: entry.displaySrc, isStackOpen: false } : { imageSrc: entry.displaySrc, originalImageSrc: entry.originalSrc, isStackOpen: false }); }} data-interactive="true"><Icons.Check size={10} className="text-lime-400" /><span>Main</span></button>}
                                <button className="w-6 h-6 flex items-center justify-center bg-black/40 hover:bg-black/60 backdrop-blur-md border border-white/10 rounded-md text-white transition-colors shadow-sm" onClick={(e) => { e.stopPropagation(); onMaximize?.(data.id, { url: isVideo ? entry.displaySrc : entry.originalSrc, type: isVideo ? 'video' : 'image' }); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); onMaximize?.(data.id, { url: isVideo ? entry.displaySrc : entry.originalSrc, type: isVideo ? 'video' : 'image' }); }} data-interactive="true"><Icons.Maximize2 size={12}/></button>
                                <button className="w-6 h-6 flex items-center justify-center bg-black/40 hover:bg-black/60 backdrop-blur-md border border-white/10 rounded-md text-white transition-colors shadow-sm" onClick={(e) => { e.stopPropagation(); e.preventDefault(); safeDownload(isVideo ? entry.displaySrc : entry.originalSrc); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); safeDownload(isVideo ? entry.displaySrc : entry.originalSrc); }} data-interactive="true"><Icons.Download size={12}/></button>
                            </div>
@@ -493,7 +493,7 @@ export const LocalMediaStack: React.FC<{ data: NodeData, updateData: any, curren
            ) : (
                currentSrc && <img src={currentSrc} className={`w-full h-full object-contain pointer-events-none ${isDark ? 'bg-[#09090b]' : 'bg-gray-50'}`} alt="Generated" draggable={false} />
            )}
-           {showBadge && <div className="absolute top-2 right-2 bg-black/30 backdrop-blur-md hover:bg-black/50 text-white text-[10px] px-2 py-1 rounded-full flex items-center gap-1 border border-white/10 z-30 pointer-events-auto cursor-pointer select-none shadow-lg transition-colors group/badge" onClick={(e) => { e.stopPropagation(); updateData(data.id, { isStackOpen: true }); }} onTouchStart={(e) => e.stopPropagation()} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); updateData(data.id, { isStackOpen: true }); }} data-interactive="true"><Icons.Layers size={10} className="text-cyan-400"/><span className="font-bold tabular-nums">{sortedArtifacts.length}</span><Icons.ChevronRight size={10} className="text-zinc-400 group-hover/badge:text-white" /></div>}
+           {showBadge && <div className="absolute top-2 right-2 bg-black/30 backdrop-blur-md hover:bg-black/50 text-white text-[10px] px-2 py-1 rounded-full flex items-center gap-1 border border-white/10 z-30 pointer-events-auto cursor-pointer select-none shadow-lg transition-colors group/badge" onClick={(e) => { e.stopPropagation(); updateData(data.id, { isStackOpen: true }); }} onTouchStart={(e) => e.stopPropagation()} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); updateData(data.id, { isStackOpen: true }); }} data-interactive="true"><Icons.Layers size={10} className="text-lime-400"/><span className="font-bold tabular-nums">{sortedArtifacts.length}</span><Icons.ChevronRight size={10} className="text-zinc-400 group-hover/badge:text-white" /></div>}
         </>
     );
 };

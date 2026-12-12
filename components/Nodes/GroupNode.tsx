@@ -25,7 +25,7 @@ export const GroupNode: React.FC<GroupNodeProps> = ({
             </div>
 
             {selected && (
-                <div className="absolute -inset-[3px] pointer-events-none rounded-xl border-2 border-cyan-500 z-40 opacity-100 animate-in fade-in duration-200 shadow-[0_0_15px_rgba(6,182,212,0.3)]"></div>
+                <div className="absolute -inset-[3px] pointer-events-none rounded-xl border-2 border-lime-500 z-40 opacity-100 animate-in fade-in duration-200 shadow-[0_0_15px_rgba(132,204,22,0.3)]"></div>
             )}
 
             <div 

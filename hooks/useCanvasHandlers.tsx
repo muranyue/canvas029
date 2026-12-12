@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { NodeData, CanvasTransform, Point, NodeType, Connection } from '../types';
 import { AUDIO_NODE_HEIGHT, AUDIO_NODE_WIDTH, calculateImportDimensions, createDisplayImageSrc } from './useNodeOperations';
 import { getCanvasMediaFileKind } from '../services/mode/video/sd2Assets';
+
+const ALIGNMENT_SNAP_DISTANCE_PX = 10;
+
+export interface AlignmentGuides {
+    vertical: number[];
+    horizontal: number[];
+}
 
 // ========== Types ==========
 interface CanvasRefs {
@@ -219,6 +226,7 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
     const dragNodeIndexRef = useRef<Map<string, number> | null>(null);
     const dragShouldReorderRef = useRef(false);
     const pendingSingleNodeGroupJoinRef = useRef<string | null>(null);
+    const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuides | null>(null);
 
     useEffect(() => {
         // Do not overwrite a newer wheel value waiting for the RAF flush.
@@ -255,6 +263,106 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
             transformRafRef.current = null;
         }
     }, []);
+
+    const getSnappedNodeDrag = useCallback((dx: number, dy: number) => {
+        const movingNodeIds = draggingNodesRef.current;
+        const movingNodes = nodes.filter(node => movingNodeIds.has(node.id));
+        const stationaryNodes = nodes.filter(node => !movingNodeIds.has(node.id));
+
+        if (movingNodes.length === 0 || stationaryNodes.length === 0) {
+            setAlignmentGuides(previous => previous === null ? previous : null);
+            return { dx, dy };
+        }
+
+        const movingBounds = movingNodes.reduce((bounds, node) => {
+            const initial = initialNodePositionsRef.current.get(node.id);
+            if (!initial) return bounds;
+
+            const left = initial.x + dx;
+            const top = initial.y + dy;
+            return {
+                left: Math.min(bounds.left, left),
+                top: Math.min(bounds.top, top),
+                right: Math.max(bounds.right, left + node.width),
+                bottom: Math.max(bounds.bottom, top + node.height),
+            };
+        }, {
+            left: Infinity,
+            top: Infinity,
+            right: -Infinity,
+            bottom: -Infinity,
+        });
+
+        if (!Number.isFinite(movingBounds.left) || !Number.isFinite(movingBounds.top)) {
+            setAlignmentGuides(previous => previous === null ? previous : null);
+            return { dx, dy };
+        }
+
+        const verticalCandidates = stationaryNodes.flatMap(node => [
+            node.x,
+            node.x + node.width / 2,
+            node.x + node.width,
+        ]);
+        const horizontalCandidates = stationaryNodes.flatMap(node => [
+            node.y,
+            node.y + node.height / 2,
+            node.y + node.height,
+        ]);
+        const movingVertical = [
+            movingBounds.left,
+            (movingBounds.left + movingBounds.right) / 2,
+            movingBounds.right,
+        ];
+        const movingHorizontal = [
+            movingBounds.top,
+            (movingBounds.top + movingBounds.bottom) / 2,
+            movingBounds.bottom,
+        ];
+        const zoom = Math.max(transformLiveRef.current.k, 0.01);
+        const snapDistance = ALIGNMENT_SNAP_DISTANCE_PX / zoom;
+
+        const findSnap = (movingPositions: number[], candidates: number[]) => {
+            let best: { distance: number; offset: number; position: number } | null = null;
+            movingPositions.forEach(movingPosition => {
+                candidates.forEach(candidate => {
+                    const distance = Math.abs(candidate - movingPosition);
+                    if (distance <= snapDistance && (!best || distance < best.distance)) {
+                        best = {
+                            distance,
+                            offset: candidate - movingPosition,
+                            position: candidate,
+                        };
+                    }
+                });
+            });
+            return best;
+        };
+
+        const verticalSnap = findSnap(movingVertical, verticalCandidates);
+        const horizontalSnap = findSnap(movingHorizontal, horizontalCandidates);
+        const nextGuides: AlignmentGuides | null = verticalSnap || horizontalSnap
+            ? {
+                vertical: verticalSnap ? [verticalSnap.position] : [],
+                horizontal: horizontalSnap ? [horizontalSnap.position] : [],
+            }
+            : null;
+        setAlignmentGuides(previous => {
+            if (previous === nextGuides) return previous;
+            if (!previous || !nextGuides) return nextGuides;
+            if (
+                previous.vertical[0] === nextGuides.vertical[0] &&
+                previous.horizontal[0] === nextGuides.horizontal[0]
+            ) {
+                return previous;
+            }
+            return nextGuides;
+        });
+
+        return {
+            dx: dx + (verticalSnap?.offset || 0),
+            dy: dy + (horizontalSnap?.offset || 0),
+        };
+    }, [draggingNodesRef, initialNodePositionsRef, nodes]);
 
     const flushScheduledNodeDrag = useCallback(() => {
         nodeDragRafRef.current = null;
@@ -306,14 +414,15 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
     }, [draggingNodesRef, initialNodePositionsRef, setNodes]);
 
     const scheduleNodeDrag = useCallback((dx: number, dy: number) => {
-        pendingNodeDragDeltaRef.current = { dx, dy };
+        pendingNodeDragDeltaRef.current = getSnappedNodeDrag(dx, dy);
         if (nodeDragRafRef.current !== null) return;
         nodeDragRafRef.current = window.requestAnimationFrame(flushScheduledNodeDrag);
-    }, [flushScheduledNodeDrag]);
+    }, [flushScheduledNodeDrag, getSnappedNodeDrag]);
 
     const cancelScheduledNodeDrag = useCallback(() => {
         pendingNodeDragDeltaRef.current = null;
         dragNodeIndexRef.current = null;
+        setAlignmentGuides(null);
         if (nodeDragRafRef.current !== null) {
             window.cancelAnimationFrame(nodeDragRafRef.current);
             nodeDragRafRef.current = null;
@@ -647,13 +756,8 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
         scheduleTransform({ x: mouseX - worldX, y: mouseY - worldY, k: 1 });
     }, [scheduleTransform, containerRef]);
 
-    const handleWheel = useCallback((e: any) => {
-        const target = e.target as HTMLElement | null;
-        if (target?.closest('button, input, textarea, select, [contenteditable="true"], [data-interactive="true"]')) return;
+    const applyWheelZoom = useCallback((e: WheelEvent) => {
         if (!e.deltaY) return;
-
-        e.preventDefault();
-        e.stopPropagation();
         markInteractionActivity();
         const baseTransform = transformLiveRef.current;
         const zoomIntensity = 0.1;
@@ -665,6 +769,37 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
         const worldY = (e.clientY - rect.top - baseTransform.y) / baseTransform.k;
         scheduleTransform({ x: (e.clientX - rect.left) - worldX * newK, y: (e.clientY - rect.top) - worldY * newK, k: newK });
     }, [scheduleTransform, containerRef, snapZoomScale, markInteractionActivity]);
+
+    useEffect(() => {
+        const onNativeWheel = (e: WheelEvent) => {
+            if (e.ctrlKey || e.metaKey) {
+                e.preventDefault();
+                if (containerRef.current && e.target instanceof Node && containerRef.current.contains(e.target)) {
+                    e.stopPropagation();
+                    applyWheelZoom(e);
+                }
+                return;
+            }
+
+            if (!containerRef.current || !(e.target instanceof Node) || !containerRef.current.contains(e.target)) {
+                return;
+            }
+            const target = e.target instanceof HTMLElement ? e.target : e.target.parentElement;
+            if (target?.closest('button, input, textarea, select, [contenteditable="true"], [data-interactive="true"], .custom-scrollbar, .node-scroll, .node-scroll-dark')) {
+                return;
+            }
+            if (!e.deltaY) return;
+
+            e.preventDefault();
+            e.stopPropagation();
+            applyWheelZoom(e);
+        };
+
+        window.addEventListener('wheel', onNativeWheel, { passive: false, capture: true });
+        return () => window.removeEventListener('wheel', onNativeWheel, { capture: true });
+    }, [applyWheelZoom, containerRef]);
+
+    const handleWheel = useCallback(() => {}, []);
 
     const handleNavigate = useCallback((x: number, y: number) => {
         const baseTransform = transformLiveRef.current;
@@ -745,22 +880,40 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
         }
     }, [dragMode, transform, screenToWorld, scheduleTransform, scheduleNodeDrag, setTempConnection, containerRef, dragStartRef, initialTransformRef, touchStartRef, nodes, snapZoomScale, markInteractionActivity]);
 
+    const findConnectDropTarget = useCallback((worldPos: Point, sourceId: string) => {
+        const sourceNode = nodes.find(n => n.id === sourceId);
+        const droppedOnSource = !!(
+            sourceNode &&
+            worldPos.x >= sourceNode.x &&
+            worldPos.x <= sourceNode.x + sourceNode.width &&
+            worldPos.y >= sourceNode.y &&
+            worldPos.y <= sourceNode.y + sourceNode.height
+        );
+        if (droppedOnSource) {
+            return { targetNode: null as NodeData | null, droppedOnSource: true };
+        }
+        for (let i = nodes.length - 1; i >= 0; i--) {
+            const n = nodes[i];
+            if (n.id === sourceId) continue;
+            if (n.type === NodeType.GROUP || n.type === NodeType.ORIGINAL_IMAGE || n.type === NodeType.AUDIO) continue;
+            if (sourceNode?.type === NodeType.AUDIO && n.type !== NodeType.TEXT_TO_VIDEO) continue;
+            if (worldPos.x >= n.x - 48 && worldPos.x <= n.x + n.width && worldPos.y >= n.y && worldPos.y <= n.y + n.height) {
+                return { targetNode: n, droppedOnSource: false };
+            }
+        }
+        return { targetNode: null as NodeData | null, droppedOnSource: false };
+    }, [nodes]);
+
     const handleTouchEnd = useCallback((e: any) => {
         markInteractionActivity();
         pendingNodeDragRef.current = null;
-        if (dragMode === 'CONNECT') {
+        if (dragMode === 'CONNECT' && connectionStartRef.current) {
             const touch = e.changedTouches[0];
             const worldPos = screenToWorld(touch.clientX, touch.clientY);
-            const targetNode = nodes.find(n =>
-                n.id !== connectionStartRef.current?.nodeId &&
-                n.type !== NodeType.GROUP &&
-                n.type !== NodeType.ORIGINAL_IMAGE &&
-                worldPos.x >= n.x && worldPos.x <= n.x + n.width &&
-                worldPos.y >= n.y && worldPos.y <= n.y + n.height
-            );
+            const { targetNode, droppedOnSource } = findConnectDropTarget(worldPos, connectionStartRef.current.nodeId);
             if (targetNode) {
-                createConnection(connectionStartRef.current!.nodeId, targetNode.id);
-            } else if (connectionStartRef.current?.type === 'source') {
+                createConnection(connectionStartRef.current.nodeId, targetNode.id);
+            } else if (!droppedOnSource && connectionStartRef.current.type === 'source') {
                 setQuickAddMenu({
                     sourceId: connectionStartRef.current.nodeId,
                     x: touch.clientX, y: touch.clientY,
@@ -779,7 +932,7 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
         commitSingleNodeGroupJoin();
         draggingNodesRef.current.clear();
         setDraggingNodeIds(new Set());
-    }, [dragMode, nodes, screenToWorld, createConnection, setQuickAddMenu, setDragMode, setTempConnection, setSuggestedNodes, flushNodeDragNow, commitDraggedNodeReorder, cancelScheduledNodeDrag, commitSingleNodeGroupJoin, connectionStartRef, touchStartRef, draggingNodesRef, setDraggingNodeIds, markInteractionActivity]);
+    }, [dragMode, screenToWorld, createConnection, findConnectDropTarget, setQuickAddMenu, setDragMode, setTempConnection, setSuggestedNodes, flushNodeDragNow, commitDraggedNodeReorder, cancelScheduledNodeDrag, commitSingleNodeGroupJoin, connectionStartRef, touchStartRef, draggingNodesRef, setDraggingNodeIds, markInteractionActivity]);
 
     // ========== Mouse Events ==========
     const handleMouseDown = useCallback((e: any) => {
@@ -802,7 +955,8 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
             initialTransformRef.current = { ...transform };
             e.preventDefault(); return;
         }
-        if (e.target === containerRef.current && e.button === 0) {
+        const isBackdropTarget = e.target === containerRef.current || (e.target instanceof HTMLElement && e.target.dataset.canvasBackdrop === 'true');
+        if (isBackdropTarget && e.button === 0) {
             if (bulkConnectSourceIds) {
                 setBulkConnectSourceIds(null);
                 e.preventDefault();
@@ -924,7 +1078,13 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
         markInteractionActivity();
         pendingNodeDragRef.current = null;
         if (dragMode === 'CONNECT' && connectionStartRef.current?.type === 'source') {
-            setQuickAddMenu({ sourceId: connectionStartRef.current.nodeId, x: e.clientX, y: e.clientY, worldX: screenToWorld(e.clientX, e.clientY).x, worldY: screenToWorld(e.clientX, e.clientY).y });
+            const worldPos = screenToWorld(e.clientX, e.clientY);
+            const { targetNode, droppedOnSource } = findConnectDropTarget(worldPos, connectionStartRef.current.nodeId);
+            if (targetNode) {
+                createConnection(connectionStartRef.current.nodeId, targetNode.id);
+            } else if (!droppedOnSource) {
+                setQuickAddMenu({ sourceId: connectionStartRef.current.nodeId, x: e.clientX, y: e.clientY, worldX: worldPos.x, worldY: worldPos.y });
+            }
         }
         if (dragMode !== 'NONE') {
             flushNodeDragNow();
@@ -934,7 +1094,7 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
             setSuggestedNodes([]); setSelectionBox(null); commitSingleNodeGroupJoin(); draggingNodesRef.current.clear();
             setDraggingNodeIds(new Set());
         }
-    }, [dragMode, screenToWorld, setQuickAddMenu, setDragMode, setTempConnection, setSuggestedNodes, setSelectionBox, flushNodeDragNow, commitDraggedNodeReorder, cancelScheduledNodeDrag, commitSingleNodeGroupJoin, connectionStartRef, draggingNodesRef, setDraggingNodeIds, markInteractionActivity]);
+    }, [dragMode, screenToWorld, createConnection, findConnectDropTarget, setQuickAddMenu, setDragMode, setTempConnection, setSuggestedNodes, setSelectionBox, flushNodeDragNow, commitDraggedNodeReorder, cancelScheduledNodeDrag, commitSingleNodeGroupJoin, connectionStartRef, draggingNodesRef, setDraggingNodeIds, markInteractionActivity]);
 
     // ========== Node Events ==========
     const isExcludedTarget = (target: HTMLElement) => {
@@ -1001,6 +1161,7 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
 
     const startNodeDrag = (id: string, clientX: number, clientY: number, selection: Set<string>) => {
         setDragMode('DRAG_NODE');
+        setAlignmentGuides(null);
         dragStartRef.current = { x: clientX, y: clientY };
         const newSelection = selection;
         cancelScheduledNodeDrag();
@@ -1185,6 +1346,7 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
     }, [dragMode, createConnection, connectionStartRef]);
 
     return {
+        alignmentGuides,
         // Workflow
         handleSaveWorkflow, handleConfirmNew, handleLoadWorkflow,
         // Asset

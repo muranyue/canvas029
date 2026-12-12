@@ -166,7 +166,7 @@ export const AudioNode: React.FC<AudioNodeProps> = ({
 
       <div className="absolute bottom-full left-0 w-full mb-2 flex items-center justify-between pointer-events-auto" onMouseDown={(event) => event.stopPropagation()} data-interactive="true">
         <div className={`flex min-w-0 items-center gap-2 pl-1 ${isDark ? 'text-zinc-200' : 'text-gray-700'}`}>
-          <Icons.Music2 size={15} className="shrink-0" />
+          <Icons.Music2 size={17} className="shrink-0" />
           <EditableTitle title={data.title || 'Audio'} onUpdate={(title) => updateData(data.id, { title })} isDark={isDark} />
         </div>
         <div className={`flex shrink-0 gap-1 rounded-lg border p-1 backdrop-blur-md ${toolbarBg}`} data-interactive="true">
@@ -234,7 +234,7 @@ export const AudioNode: React.FC<AudioNodeProps> = ({
                 </div>
               )}
               <span
-                className={`absolute bottom-1 top-1 w-[2px] rounded-full ${isDark ? 'bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.8)]' : 'bg-cyan-500 shadow-[0_0_6px_rgba(6,182,212,0.45)]'}`}
+                className={`absolute bottom-1 top-1 w-[2px] rounded-full ${isDark ? 'bg-lime-400 shadow-[0_0_8px_rgba(163,230,53,0.8)]' : 'bg-lime-500 shadow-[0_0_6px_rgba(132,204,22,0.45)]'}`}
                 style={{ left: `calc(${progress * 100}% - 1px)` }}
               />
             </div>
@@ -253,7 +253,7 @@ export const AudioNode: React.FC<AudioNodeProps> = ({
               </button>
               {(data.isUploadingAudio || data.audioUploadError) && (
                 <div
-                  className={`ml-auto max-w-[120px] truncate pb-1 text-right text-[9px] ${data.audioUploadError ? 'text-red-400' : 'text-cyan-400'}`}
+                  className={`ml-auto max-w-[120px] truncate pb-1 text-right text-[9px] ${data.audioUploadError ? 'text-red-400' : 'text-lime-400'}`}
                   title={data.audioUploadError || 'Uploading to tmpfiles.org before generation'}
                 >
                   {data.audioUploadError ? 'Upload failed' : 'Uploading...'}
@@ -264,12 +264,12 @@ export const AudioNode: React.FC<AudioNodeProps> = ({
         ) : (
           <button
             type="button"
-            className={`flex h-full w-full flex-col items-center justify-center gap-3 transition-colors ${isDark ? 'text-zinc-500 hover:text-cyan-300' : 'text-gray-500 hover:text-cyan-600'}`}
+            className={`flex h-full w-full flex-col items-center justify-center gap-3 transition-colors ${isDark ? 'text-zinc-500 hover:text-lime-300' : 'text-gray-500 hover:text-lime-600'}`}
             onClick={(event) => { event.stopPropagation(); fileInputRef.current?.click(); }}
             disabled={data.isUploadingAudio}
             data-interactive="true"
           >
-            <span className={`flex h-16 w-16 items-center justify-center rounded-full border shadow-lg transition-all ${isDark ? 'border-zinc-700 bg-zinc-900 hover:border-cyan-500/50 hover:bg-zinc-800' : 'border-gray-200 bg-gray-50 hover:border-cyan-500/50 hover:bg-gray-100'}`}>
+            <span className={`flex h-16 w-16 items-center justify-center rounded-full border shadow-lg transition-all ${isDark ? 'border-zinc-700 bg-zinc-900 hover:border-lime-500/50 hover:bg-zinc-800' : 'border-gray-200 bg-gray-50 hover:border-lime-500/50 hover:bg-gray-100'}`}>
               {data.isUploadingAudio ? <Icons.Loader2 size={27} className="animate-spin" /> : <Icons.Upload size={27} />}
             </span>
             <span className="text-[11px] font-medium">点击上传音频</span>

@@ -7,6 +7,7 @@ import { GroupToolbar } from './GroupToolbar';
 import { ConnectionsLayer } from './ConnectionsLayer';
 import { Icons } from './Icons';
 import { ErrorBoundary } from './ErrorBoundary';
+import type { AlignmentGuides } from '../hooks/useCanvasHandlers';
 
 function useStableCallback<T extends (...args: any[]) => any>(callback: T): T {
     const callbackRef = useRef(callback);
@@ -22,6 +23,7 @@ interface CanvasNodeItemProps {
     node: NodeData;
     selected: boolean;
     bulkConnectTarget: boolean;
+    connectHoverTarget: boolean;
     showControls: boolean;
     inputs: NodeInputMedia[];
     isDark: boolean;
@@ -35,6 +37,8 @@ interface CanvasNodeItemProps {
     handleToolbarAction: (nodeId: string, action: string) => void;
     handleUpload: (id: string) => void;
     deleteNode: (id: string) => void;
+    removeConnection: (id: string) => void;
+    onOpenAssetPicker: (nodeId: string) => void;
     setPreviewMedia: React.Dispatch<React.SetStateAction<{ url: string; type: 'image' | 'video' } | null>>;
     handleNodeMouseDown: (e: React.MouseEvent, id: string) => void;
     handleNodeTouchStart: (e: React.TouchEvent, id: string) => void;
@@ -45,6 +49,7 @@ interface CanvasNodeItemProps {
     handleConnectStart: (e: React.MouseEvent, nodeId: string, type: 'source' | 'target') => void;
     handleConnectTouchStart: (e: React.TouchEvent, nodeId: string, type: 'source' | 'target') => void;
     handlePortMouseUp: (e: React.MouseEvent, nodeId: string, type: 'source' | 'target') => void;
+    handleUpdatePortY: (nodeId: string, type: 'source' | 'target', ratio: number) => void;
     scale: number;
 }
 
@@ -52,6 +57,7 @@ const CanvasNodeItem = React.memo(({
     node,
     selected,
     bulkConnectTarget,
+    connectHoverTarget,
     showControls,
     inputs,
     isDark,
@@ -65,6 +71,8 @@ const CanvasNodeItem = React.memo(({
     handleToolbarAction,
     handleUpload,
     deleteNode,
+    removeConnection,
+    onOpenAssetPicker,
     setPreviewMedia,
     handleNodeMouseDown,
     handleNodeTouchStart,
@@ -75,6 +83,7 @@ const CanvasNodeItem = React.memo(({
     handleConnectStart,
     handleConnectTouchStart,
     handlePortMouseUp,
+    handleUpdatePortY,
     scale,
 }: CanvasNodeItemProps) => (
     <ErrorBoundary
@@ -89,7 +98,7 @@ const CanvasNodeItem = React.memo(({
                 <div className="text-xs font-semibold mb-1">节点渲染出错</div>
                 <div className="text-[10px] opacity-70 mb-2 flex-1 overflow-auto whitespace-pre-wrap break-words">{error.message}</div>
                 <div className="flex gap-1.5">
-                    <button onClick={reset} className="px-2 py-1 rounded text-[11px] font-medium bg-cyan-600 hover:bg-cyan-500 text-white">重试</button>
+                    <button onClick={reset} className="px-2 py-1 rounded text-[11px] font-medium bg-lime-600 hover:bg-lime-500 text-white">重试</button>
                     <button onClick={() => deleteNode(node.id)} className={`px-2 py-1 rounded text-[11px] font-medium border ${isDark ? 'border-zinc-600 hover:bg-zinc-800 text-gray-300' : 'border-gray-300 hover:bg-gray-100 text-gray-700'}`}>删除节点</button>
                 </div>
             </div>
@@ -99,6 +108,7 @@ const CanvasNodeItem = React.memo(({
         data={node}
         selected={selected}
         bulkConnectTarget={bulkConnectTarget}
+        connectHoverTarget={connectHoverTarget}
         onMouseDown={(e) => handleNodeMouseDown(e, node.id)}
         onTouchStart={(e) => handleNodeTouchStart(e, node.id)}
         onTouchEnd={(e) => handleNodeTouchEnd(e, node.id)}
@@ -108,6 +118,7 @@ const CanvasNodeItem = React.memo(({
         onConnectStart={(e, type) => handleConnectStart(e, node.id, type)}
         onConnectTouchStart={(e, type) => handleConnectTouchStart(e, node.id, type)}
         onPortMouseUp={(e, nodeId, type) => handlePortMouseUp(e, nodeId, type)}
+        onUpdatePortY={handleUpdatePortY}
         isDark={isDark}
         scale={scale}
     >
@@ -118,6 +129,8 @@ const CanvasNodeItem = React.memo(({
             selected={selected}
             showControls={showControls}
             inputs={inputs}
+            onRemoveInput={removeConnection}
+            onOpenAssetPicker={onOpenAssetPicker}
             onCrop={handleCrop}
             onMaximize={(id, media) => handleMaximize(id, setPreviewMedia, media)}
             onDownload={handleDownload}
@@ -134,6 +147,7 @@ const CanvasNodeItem = React.memo(({
     return prev.node === next.node &&
         prev.selected === next.selected &&
         prev.bulkConnectTarget === next.bulkConnectTarget &&
+        prev.connectHoverTarget === next.connectHoverTarget &&
         prev.showControls === next.showControls &&
         prev.inputs === next.inputs &&
         prev.isDark === next.isDark &&
@@ -159,6 +173,7 @@ interface CanvasAreaProps {
     bulkConnectSourceIds: Set<string> | null;
     draggingNodeIds: Set<string>;
     tempConnection: Point | null;
+    alignmentGuides: AlignmentGuides | null;
     suggestedNodes: NodeData[];
     showMinimap: boolean;
     showColorPicker: boolean;
@@ -180,6 +195,7 @@ interface CanvasAreaProps {
     setSelectedConnectionId: React.Dispatch<React.SetStateAction<string | null>>;
     setShowColorPicker: React.Dispatch<React.SetStateAction<boolean>>;
     removeConnection: (id: string) => void;
+    onOpenAssetPicker: (nodeId: string) => void;
     setShowMinimap: React.Dispatch<React.SetStateAction<boolean>>;
     // Grouping
     handleGroupSelection: () => void;
@@ -221,7 +237,8 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
     nodes, visibleNodes, visibleConnections, nodeById, transform, canvasBg,
     selectedNodeIds, selectedConnectionId, selectionBox, dragMode, bulkConnectSourceIds,
     draggingNodeIds, tempConnection, suggestedNodes, showMinimap, showColorPicker, nextGroupColor,
-    viewportSize, isDark,
+    alignmentGuides,
+    viewportSize, isDark, onOpenAssetPicker,
     getInputImages, updateNodeData, handleGenerate, handleCrop, handleMaximize, handleDownload, handleUploadToAssetLibrary,
     handleToolbarAction, handleUpload, deleteNode, setPreviewMedia, setSelectedConnectionId, setShowColorPicker,
     removeConnection, setShowMinimap,
@@ -307,6 +324,44 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
     const stableHandleConnectStart = useStableCallback(handleConnectStart);
     const stableHandleConnectTouchStart = useStableCallback(handleConnectTouchStart);
     const stableHandlePortMouseUp = useStableCallback(handlePortMouseUp);
+    const stableHandleUpdatePortY = useCallback((nodeId: string, type: 'source' | 'target', ratio: number) => {
+        stableUpdateNodeData(nodeId, type === 'source' ? { outputPortY: ratio } : { inputPortY: ratio });
+    }, [stableUpdateNodeData]);
+    const stableRemoveConnection = useStableCallback(removeConnection);
+    const stableOnOpenAssetPicker = useStableCallback(onOpenAssetPicker);
+
+    const connectHoverTargetId = useMemo(() => {
+        if (dragMode !== 'CONNECT' || !tempConnection || connectionStartRef.current?.type !== 'source') {
+            return null;
+        }
+        const sourceId = connectionStartRef.current.nodeId;
+        const sourceNode = nodeById.get(sourceId);
+        const droppedOnSource = !!(
+            sourceNode &&
+            tempConnection.x >= sourceNode.x &&
+            tempConnection.x <= sourceNode.x + sourceNode.width &&
+            tempConnection.y >= sourceNode.y &&
+            tempConnection.y <= sourceNode.y + sourceNode.height
+        );
+        if (droppedOnSource) return null;
+
+        for (let i = nodes.length - 1; i >= 0; i--) {
+            const n = nodes[i];
+            if (n.id === sourceId) continue;
+            if (n.type === NodeType.GROUP || n.type === NodeType.ORIGINAL_IMAGE || n.type === NodeType.AUDIO) continue;
+            if (sourceNode?.type === NodeType.AUDIO && n.type !== NodeType.TEXT_TO_VIDEO) continue;
+            if (
+                tempConnection.x >= n.x - 48 &&
+                tempConnection.x <= n.x + n.width &&
+                tempConnection.y >= n.y &&
+                tempConnection.y <= n.y + n.height
+            ) {
+                const alreadyConnected = visibleConnections.some(c => c.sourceId === sourceId && c.targetId === n.id);
+                return alreadyConnected ? null : n.id;
+            }
+        }
+        return null;
+    }, [dragMode, tempConnection, connectionStartRef, nodeById, nodes, visibleConnections]);
 
     return (
         <div
@@ -331,6 +386,7 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
                 nodeById={nodeById}
                 transform={transform}
                 selectedConnectionId={selectedConnectionId}
+                selectedNodeIds={selectedNodeIds}
                 isDark={isDark}
                 dragMode={dragMode}
                 connectionStartNodeId={connectionStartRef.current?.nodeId || null}
@@ -338,6 +394,25 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
                 onSelectConnection={setSelectedConnectionId}
                 onRemoveConnection={removeConnection}
             />
+
+            {alignmentGuides && (
+                <div className="absolute inset-0 pointer-events-none z-[80]">
+                    {alignmentGuides.vertical.map((x) => (
+                        <div
+                            key={`alignment-v-${x}`}
+                            className={`absolute top-0 bottom-0 border-l border-dashed ${isDark ? 'border-lime-300/80' : 'border-lime-600/75'}`}
+                            style={{ left: transform.x + x * transform.k }}
+                        />
+                    ))}
+                    {alignmentGuides.horizontal.map((y) => (
+                        <div
+                            key={`alignment-h-${y}`}
+                            className={`absolute left-0 right-0 border-t border-dashed ${isDark ? 'border-lime-300/80' : 'border-lime-600/75'}`}
+                            style={{ top: transform.y + y * transform.k }}
+                        />
+                    ))}
+                </div>
+            )}
 
             {/* Canvas Content - Nodes */}
             <div
@@ -360,6 +435,7 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
                             node={node}
                             selected={isNodeSelected}
                             bulkConnectTarget={isBulkTarget}
+                            connectHoverTarget={connectHoverTargetId === node.id}
                             showControls={activeControlNodeId === node.id}
                             inputs={getInputImages(node.id)}
                             isDark={isDark}
@@ -373,6 +449,8 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
                             handleToolbarAction={stableHandleToolbarAction}
                             handleUpload={stableHandleUpload}
                             deleteNode={stableDeleteNode}
+                            removeConnection={stableRemoveConnection}
+                            onOpenAssetPicker={stableOnOpenAssetPicker}
                             setPreviewMedia={setPreviewMedia}
                             handleNodeMouseDown={stableHandleNodeMouseDown}
                             handleNodeTouchStart={stableHandleNodeTouchStart}
@@ -383,16 +461,19 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
                             handleConnectStart={stableHandleConnectStart}
                             handleConnectTouchStart={stableHandleConnectTouchStart}
                             handlePortMouseUp={stableHandlePortMouseUp}
+                            handleUpdatePortY={stableHandleUpdatePortY}
                             scale={transform.k}
                         />
                     );
                 })}
 
                 {/* Suggested Nodes */}
-                {suggestedNodes.map(node => (
+                {suggestedNodes
+                    .filter(node => node.id !== connectHoverTargetId)
+                    .map(node => (
                     <div
                         key={`suggest-${node.id}`}
-                        className="absolute border-2 border-dashed border-cyan-500/50 rounded-xl pointer-events-none"
+                        className="absolute border-2 border-dashed border-lime-500/50 rounded-xl pointer-events-none"
                         style={{ left: node.x, top: node.y, width: node.width, height: node.height }}
                     />
                 ))}
@@ -401,7 +482,7 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
             {/* Selection Box */}
             {selectionBox && (
                 <div
-                    className="absolute border border-cyan-500 bg-cyan-500/10 pointer-events-none"
+                    className="absolute border border-lime-500 bg-lime-500/10 pointer-events-none"
                     style={{ left: selectionBox.x, top: selectionBox.y, width: selectionBox.w, height: selectionBox.h }}
                 />
             )}
@@ -412,7 +493,7 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
                     <button
                         onClick={() => setShowMinimap(!showMinimap)}
                         onTouchEnd={(e: React.TouchEvent) => { e.preventDefault(); e.stopPropagation(); setShowMinimap(!showMinimap); }}
-                        className={`hidden md:block p-1 rounded-full transition-colors ${isDark ? 'hover:bg-zinc-700 text-gray-400 hover:text-white' : 'hover:bg-gray-100 text-gray-500 hover:text-black'} ${showMinimap ? (isDark ? 'text-cyan-400' : 'text-cyan-600') : ''}`}
+                        className={`hidden md:block p-1 rounded-full transition-colors ${isDark ? 'hover:bg-zinc-700 text-gray-400 hover:text-white' : 'hover:bg-gray-100 text-gray-500 hover:text-black'} ${showMinimap ? (isDark ? 'text-lime-400' : 'text-lime-600') : ''}`}
                         title={showMinimap ? "Hide Minimap" : "Show Minimap"}
                     >
                         <Icons.Map size={16} />
@@ -426,7 +507,7 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
                     >
                         <Icons.Maximize2 size={16} />
                     </button>
-                    <input type="range" min="0.2" max="2" step="0.1" value={transform.k} onChange={handleZoom} className="w-20 h-1 accent-cyan-500 cursor-pointer" style={{ touchAction: 'auto' }} />
+                    <input type="range" min="0.2" max="2" step="0.1" value={transform.k} onChange={handleZoom} className="w-20 h-1 accent-lime-500 cursor-pointer" style={{ touchAction: 'auto' }} />
                     <span className={`text-xs font-mono w-8 text-right ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>{Math.round(transform.k * 100)}%</span>
                 </div>
 
@@ -473,7 +554,7 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
                     style={{ left: groupToolbarPos.x, top: groupToolbarPos.y - 18, transform: 'translate(-50%, -100%)' }}
                 >
                     <div className={`px-3 py-1.5 rounded-full text-[11px] font-semibold shadow-lg border backdrop-blur-md whitespace-nowrap ${
-                        isDark ? 'bg-[#1A1D21]/95 border-cyan-500/35 text-cyan-100' : 'bg-white/95 border-cyan-200 text-cyan-700'
+                        isDark ? 'bg-[#1A1D21]/95 border-lime-500/35 text-lime-100' : 'bg-white/95 border-lime-200 text-lime-700'
                     }`}>
                         点目标节点，连接 {bulkConnectSourceIds?.size || 0} 个已选节点。按 Esc 或点空白取消。
                     </div>
@@ -493,6 +574,7 @@ export const CanvasArea = React.memo(CanvasAreaComponent, (prev, next) => {
     if (prev.selectedConnectionId !== next.selectedConnectionId) return false;
     if (prev.dragMode !== next.dragMode) return false;
     if (prev.tempConnection !== next.tempConnection) return false;
+    if (prev.alignmentGuides !== next.alignmentGuides) return false;
     if (prev.suggestedNodes !== next.suggestedNodes) return false;
     if (prev.selectionBox !== next.selectionBox) return false;
     if (prev.showMinimap !== next.showMinimap) return false;

@@ -1,17 +1,45 @@
 
-import React from 'react';
+import React, { useState } from 'react';
 import { NodeData, NodeType } from '../../types';
 import { Icons } from '../Icons';
+
+export const PORT_OUTSIDE_OFFSET = 32;
+const PORT_RAIL_WIDTH = 64;
+const PORT_SIZE = 36;
+const PORT_MIN_OFFSET_X = 24;
+const PORT_MAX_OFFSET_X = 40;
+const PORT_MAX_VERTICAL_OFFSET = 44;
+const PORT_MAX_VERTICAL_RATIO = 0.14;
+
+const clamp = (val: number, min: number, max: number) => Math.min(max, Math.max(min, val));
+
+export const getPortVerticalBounds = (height: number) => {
+  const centerY = height / 2;
+  const maxOffset = Math.min(PORT_MAX_VERTICAL_OFFSET, Math.max(12, height * PORT_MAX_VERTICAL_RATIO));
+  return { minY: centerY - maxOffset, maxY: centerY + maxOffset };
+};
+
+export const getClampedPortY = (height: number, ratio?: number) => {
+  const { minY, maxY } = getPortVerticalBounds(height);
+  return clamp(height * (ratio ?? 0.5), minY, maxY);
+};
+
+const clampPortRatio = (yPx: number, height: number) => {
+  const { minY, maxY } = getPortVerticalBounds(height);
+  return clamp(yPx, minY, maxY) / Math.max(1, height);
+};
 
 interface BaseNodeProps {
   data: NodeData;
   selected: boolean;
   bulkConnectTarget?: boolean;
+  connectHoverTarget?: boolean;
   onMouseDown: (e: React.MouseEvent) => void;
   onClick?: (e: React.MouseEvent) => void;
   onContextMenu: (e: React.MouseEvent) => void;
   onConnectStart: (e: React.MouseEvent, type: 'source' | 'target') => void;
   onPortMouseUp?: (e: React.MouseEvent, nodeId: string, type: 'source' | 'target') => void;
+  onUpdatePortY?: (nodeId: string, type: 'source' | 'target', ratio: number) => void;
   onResizeStart?: (e: React.MouseEvent, direction: string) => void;
   // Touch Events
   onTouchStart?: (e: React.TouchEvent) => void;
@@ -23,12 +51,16 @@ interface BaseNodeProps {
 }
 
 const BaseNode: React.FC<BaseNodeProps> = ({ 
-  data, selected, bulkConnectTarget = false, onMouseDown, onClick, onContextMenu, onConnectStart, onPortMouseUp, children, onResizeStart, 
-  onTouchStart, onTouchEnd, onConnectTouchStart, isDark = true
+  data, selected, bulkConnectTarget = false, connectHoverTarget = false, onMouseDown, onClick, onContextMenu, onConnectStart, onPortMouseUp, onUpdatePortY, children, onResizeStart, 
+  onTouchStart, onTouchEnd, onConnectTouchStart, scale, isDark = true
 }) => {
-  
-  const portBg = isDark ? 'bg-[#0B0C0E] border-zinc-500' : 'bg-white border-gray-400';
-  const portText = isDark ? 'text-zinc-400' : 'text-gray-500';
+  const [leftHoverPos, setLeftHoverPos] = useState<{ x: number; y: number } | null>(null);
+  const [rightHoverPos, setRightHoverPos] = useState<{ x: number; y: number } | null>(null);
+
+  const portBg = isDark
+    ? 'bg-[#18191C] border-zinc-500/80 hover:border-lime-400 hover:bg-[#222429]'
+    : 'bg-white border-gray-300 hover:border-lime-500 hover:bg-lime-50';
+  const portText = isDark ? 'text-zinc-300 group-hover/port:text-lime-400' : 'text-gray-600 group-hover/port:text-lime-600';
   const isGroup = data.type === NodeType.GROUP;
 
   // Filter touch events to exclude interactive areas
@@ -140,17 +172,27 @@ const BaseNode: React.FC<BaseNodeProps> = ({
     >
       {/* Selection Border - Groups handle their own selection border in GroupNode to encompass header */}
       {selected && !isGroup && (
-          <div className={`absolute inset-0 pointer-events-none rounded-xl border-2 border-cyan-500/50 z-40 ${data.isStackOpen ? 'opacity-0' : 'opacity-100'}`}></div> 
+          <div className={`absolute inset-0 pointer-events-none rounded-xl border-2 border-lime-500/70 z-40 ${data.isStackOpen ? 'opacity-0' : 'opacity-100'}`}></div> 
       )}
 
       {bulkConnectTarget && !selected && !isGroup && (
           <div
               className={`absolute -inset-1 pointer-events-none rounded-2xl border z-30 ${
                   isDark
-                      ? 'border-cyan-400/90 shadow-[0_0_0_2px_rgba(34,211,238,0.22)]'
-                      : 'border-cyan-500/80 shadow-[0_0_0_2px_rgba(6,182,212,0.18)]'
+                      ? 'border-lime-400/90 shadow-[0_0_0_2px_rgba(163,230,53,0.22)]'
+                      : 'border-lime-500/80 shadow-[0_0_0_2px_rgba(132,204,22,0.18)]'
               }`}
           ></div>
+      )}
+
+      {connectHoverTarget && !isGroup && (
+          <div
+              className={`absolute -inset-[2px] pointer-events-none rounded-xl border-2 z-40 transition-all duration-150 ${
+                  isDark
+                      ? 'border-lime-400 shadow-[0_0_0_3px_rgba(163,230,53,0.28),0_0_28px_rgba(132,204,22,0.45)]'
+                      : 'border-lime-500 shadow-[0_0_0_3px_rgba(132,204,22,0.24),0_0_24px_rgba(132,204,22,0.35)]'
+              }`}
+          />
       )}
 
       {/* Main Content Area - This is the drag handle */}
@@ -163,33 +205,6 @@ const BaseNode: React.FC<BaseNodeProps> = ({
         onClick={handleClickFiltered}
       >
           {children}
-
-          {/* Connection Ports - Groups don't have ports */}
-          
-          {/* INPUT PORT (Target) - Hidden for Original Image & Group */}
-          {!isGroup && data.type !== NodeType.ORIGINAL_IMAGE && data.type !== NodeType.AUDIO && (
-            <div
-              className={`absolute w-4 h-4 rounded-full border -left-2 top-1/2 -translate-y-1/2 flex items-center justify-center cursor-crosshair hover:scale-125 transition-transform z-50 shadow-sm ${portBg}`}
-              onMouseDown={(e) => e.stopPropagation()} // Prevent node drag
-              onMouseUp={(e) => onPortMouseUp && onPortMouseUp(e, data.id, 'target')} // Handle drop
-              // Mobile: No separate touchstart needed for input port usually, drop is handled by element detection or geometry
-            >
-                <Icons.Plus size={10} strokeWidth={3} className={portText} />
-                <div className="absolute -inset-4 rounded-full bg-transparent z-10"></div>
-            </div>
-          )}
-
-          {/* OUTPUT PORT (Source) - Available for All Nodes except Group */}
-          {!isGroup && (
-            <div 
-                className={`absolute w-4 h-4 rounded-full border -right-2 top-1/2 -translate-y-1/2 flex items-center justify-center cursor-crosshair hover:scale-125 transition-transform z-50 shadow-sm ${portBg}`}
-                onMouseDown={(e) => onConnectStart(e, 'source')}
-                onTouchStart={(e) => onConnectTouchStart && onConnectTouchStart(e, 'source')} // Mobile Connect
-            >
-                    <Icons.Plus size={10} strokeWidth={3} className={portText} />
-                    <div className="absolute -inset-4 rounded-full bg-transparent z-10"></div>
-            </div>
-          )}
 
           {/* Resize Handles */}
           {/* Bottom Right - For Everyone */}
@@ -222,6 +237,100 @@ const BaseNode: React.FC<BaseNodeProps> = ({
               </>
           )}
       </div>
+
+      {/* Externalized, Enlarged & Movable INPUT PORT (Target) */}
+      {!isGroup && data.type !== NodeType.ORIGINAL_IMAGE && data.type !== NodeType.AUDIO && (() => {
+        const { minY, maxY } = getPortVerticalBounds(data.height);
+        const restY = getClampedPortY(data.height, data.inputPortY);
+        const cx = leftHoverPos ? leftHoverPos.x : PORT_RAIL_WIDTH - PORT_OUTSIDE_OFFSET;
+        const cy = leftHoverPos ? clamp(leftHoverPos.y, minY, maxY) : restY;
+
+        return (
+          <div
+            className="absolute top-0 bottom-0 -left-[64px] w-[64px] z-50 pointer-events-auto"
+            data-canvas-backdrop="true"
+            onMouseMove={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const safeScale = Math.max(0.1, scale);
+              const localX = (e.clientX - rect.left) / safeScale;
+              const localY = (e.clientY - rect.top) / safeScale;
+              setLeftHoverPos({
+                x: clamp(localX, PORT_RAIL_WIDTH - PORT_MAX_OFFSET_X, PORT_RAIL_WIDTH - PORT_MIN_OFFSET_X),
+                y: clamp(localY, minY, maxY),
+              });
+            }}
+            onMouseLeave={() => setLeftHoverPos(null)}
+          >
+            <div
+              className={`group/port absolute w-9 h-9 rounded-full border-2 flex items-center justify-center cursor-crosshair shadow-lg transition-[left,top,transform,border-color,background-color] duration-100 ease-out hover:scale-110 ${
+                connectHoverTarget
+                  ? (isDark
+                      ? 'border-lime-400 bg-lime-500/20 text-lime-300 scale-110'
+                      : 'border-lime-500 bg-lime-100 text-lime-700 scale-110')
+                  : portBg
+              }`}
+              style={{ left: cx - PORT_SIZE / 2, top: cy - PORT_SIZE / 2 }}
+              onMouseDown={(e) => e.stopPropagation()}
+              onMouseUp={(e) => {
+                onUpdatePortY?.(data.id, 'target', clampPortRatio(cy, data.height));
+                onPortMouseUp?.(e, data.id, 'target');
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                onUpdatePortY?.(data.id, 'target', 0.5);
+              }}
+              title="连接输入（双击恢复居中）"
+            >
+              <Icons.Plus size={18} strokeWidth={2.2} className={`transition-colors ${connectHoverTarget ? (isDark ? 'text-lime-300' : 'text-lime-700') : portText}`} />
+              <div className="absolute -inset-4 rounded-full bg-transparent z-10"></div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Externalized, Enlarged & Movable OUTPUT PORT (Source) */}
+      {!isGroup && (() => {
+        const { minY, maxY } = getPortVerticalBounds(data.height);
+        const restY = getClampedPortY(data.height, data.outputPortY);
+        const cx = rightHoverPos ? rightHoverPos.x : PORT_OUTSIDE_OFFSET;
+        const cy = rightHoverPos ? clamp(rightHoverPos.y, minY, maxY) : restY;
+
+        return (
+          <div
+            className="absolute top-0 bottom-0 left-full w-[64px] z-50 pointer-events-auto"
+            data-canvas-backdrop="true"
+            onMouseMove={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const safeScale = Math.max(0.1, scale);
+              const localX = (e.clientX - rect.left) / safeScale;
+              const localY = (e.clientY - rect.top) / safeScale;
+              setRightHoverPos({
+                x: clamp(localX, PORT_MIN_OFFSET_X, PORT_MAX_OFFSET_X),
+                y: clamp(localY, minY, maxY),
+              });
+            }}
+            onMouseLeave={() => setRightHoverPos(null)}
+          >
+            <div
+              className={`group/port absolute w-9 h-9 rounded-full border-2 flex items-center justify-center cursor-crosshair shadow-lg transition-[left,top,transform,border-color,background-color] duration-100 ease-out hover:scale-110 ${portBg}`}
+              style={{ left: cx - PORT_SIZE / 2, top: cy - PORT_SIZE / 2 }}
+              onMouseDown={(e) => {
+                onUpdatePortY?.(data.id, 'source', clampPortRatio(cy, data.height));
+                onConnectStart(e, 'source');
+              }}
+              onTouchStart={(e) => onConnectTouchStart?.(e, 'source')}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                onUpdatePortY?.(data.id, 'source', 0.5);
+              }}
+              title="拖拽输出连线（双击恢复居中）"
+            >
+              <Icons.Plus size={18} strokeWidth={2.2} className={`transition-colors ${portText}`} />
+              <div className="absolute -inset-4 rounded-full bg-transparent z-10"></div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

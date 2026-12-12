@@ -82,7 +82,7 @@ const HistoryItem = memo(({ entry, isExpanded, onClick }: { entry: HistoryNodeEn
             
             {stackCount > 1 && (
                 <div className="absolute top-1 right-1 bg-black/60 backdrop-blur-md text-white text-[8px] px-1.5 py-0.5 rounded-full flex items-center gap-1 border border-white/10 z-10 shadow-sm">
-                    <Icons.Layers size={8} className="text-cyan-400" />
+                    <Icons.Layers size={8} className="text-lime-400" />
                     <span className="font-bold">{stackCount}</span>
                     <Icons.ChevronRight size={8} className={`transition-transform ${isExpanded ? 'rotate-90 text-white' : 'text-zinc-400'}`} />
                 </div>
@@ -203,7 +203,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   const menuBg = isDark ? 'bg-[#1A1D21] border-zinc-700' : 'bg-white border-gray-200';
   const itemHover = isDark ? 'hover:bg-zinc-800' : 'hover:bg-gray-100';
   const itemText = isDark ? 'text-gray-400 hover:text-gray-200' : 'text-gray-500 hover:text-gray-900';
-  const itemActive = isDark ? 'bg-zinc-800 text-cyan-400' : 'bg-cyan-50 text-cyan-600';
+  const itemActive = isDark ? 'bg-zinc-800 text-lime-400' : 'bg-lime-50 text-lime-600';
   const dividerColor = isDark ? 'bg-zinc-800' : 'bg-gray-200';
   const titleColor = isDark ? 'text-gray-500 border-zinc-800' : 'text-gray-400 border-gray-100';
   
@@ -269,14 +269,14 @@ const Sidebar: React.FC<SidebarProps> = ({
         if (window.innerWidth < 768) setActiveMenu(null);
       }}
     >
-      <div className={`w-8 h-8 flex items-center justify-center border rounded-lg shadow-sm shrink-0 transition-colors ${active ? 'text-cyan-400 border-cyan-500/30' : (isDark ? 'bg-zinc-800 border-zinc-700 text-gray-400 group-hover:text-cyan-400' : 'bg-gray-50 border-gray-200 text-gray-400 group-hover:text-cyan-600')}`}>
+      <div className={`w-8 h-8 flex items-center justify-center border rounded-lg shadow-sm shrink-0 transition-colors ${active ? 'text-lime-400 border-lime-500/30' : (isDark ? 'bg-zinc-800 border-zinc-700 text-gray-400 group-hover:text-lime-400' : 'bg-gray-50 border-gray-200 text-gray-400 group-hover:text-lime-600')}`}>
         <Icon size={16} />
       </div>
       <div className="flex flex-col min-w-[120px]">
         <span className={`text-sm font-medium ${active ? (isDark ? 'text-white' : 'text-black') : (isDark ? 'text-gray-300 group-hover:text-white' : 'text-gray-700 group-hover:text-black')}`}>{label}</span>
         {desc && <span className="text-[10px] text-gray-500 group-hover:text-gray-400">{desc}</span>}
       </div>
-      {active && <Icons.ChevronRight size={14} className="ml-auto text-cyan-500" />}
+      {active && <Icons.ChevronRight size={14} className="ml-auto text-lime-500" />}
     </button>
   );
 
@@ -376,7 +376,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                                  <button
                                      key={`${expandedItem.key}-source-${index}`}
                                      type="button"
-                                     className={`relative aspect-square rounded-md overflow-hidden border transition-colors ${isCurrent ? 'border-cyan-500' : (isDark ? 'border-zinc-700 hover:border-zinc-500' : 'border-gray-300 hover:border-gray-400')}`}
+                                     className={`relative aspect-square rounded-md overflow-hidden border transition-colors ${isCurrent ? 'border-lime-500' : (isDark ? 'border-zinc-700 hover:border-zinc-500' : 'border-gray-300 hover:border-gray-400')}`}
                                      onClick={(e) => {
                                          e.stopPropagation();
                                          onPreviewMedia(previewSrc, expandedItem.type);
@@ -393,7 +393,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                                          <video src={src} className="w-full h-full object-cover" muted preload="metadata" />
                                      )}
                                      <div className="absolute bottom-1 left-1 text-[8px] px-1 py-0.5 rounded bg-black/70 text-white font-bold">#{index + 1}</div>
-                                     {isCurrent && <div className="absolute top-1 right-1 text-[8px] px-1 py-0.5 rounded bg-cyan-500 text-white font-bold">Current</div>}
+                                     {isCurrent && <div className="absolute top-1 right-1 text-[8px] px-1 py-0.5 rounded bg-lime-500 text-zinc-950 font-bold">Current</div>}
                                  </button>
                              );
                          })}

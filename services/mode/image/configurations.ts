@@ -111,6 +111,8 @@ export const IMAGE_HANDLERS: Record<string, any> = {
     'GPT Image 2': GPTImage2Handler,
     'GPT Image 2.5 Flare': GPTImage2Handler,
     'GPT Image 2.5 Sunburst': GPTImage2Handler,
+    'GPT Image 2.6 Flare': GPTImage2Handler,
+    'GPT Image 2.6 Sunburst': GPTImage2Handler,
     'Zimage': ZimageHandler,
     'Qwenedit': QwenEditHandler
 };

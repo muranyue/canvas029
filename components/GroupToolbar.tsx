@@ -44,7 +44,7 @@ export const GroupToolbar: React.FC<GroupToolbarProps> = ({
                             {GROUP_COLORS.map(color => (
                                 <button
                                     key={color}
-                                    className={`w-5 h-5 rounded-full border transition-transform hover:scale-125 ${isDark ? 'border-white/10' : 'border-black/5'} ${color === currentColor ? 'ring-2 ring-cyan-500 ring-offset-1 ring-offset-black/20' : ''}`}
+                                    className={`w-5 h-5 rounded-full border transition-transform hover:scale-125 ${isDark ? 'border-white/10' : 'border-black/5'} ${color === currentColor ? 'ring-2 ring-lime-500 ring-offset-1 ring-offset-black/20' : ''}`}
                                     style={{ backgroundColor: color }}
                                     onClick={(e) => { e.stopPropagation(); onColorChange(color); }}
                                 />
@@ -58,7 +58,7 @@ export const GroupToolbar: React.FC<GroupToolbarProps> = ({
                         onClick={onBulkConnect}
                         className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 mr-1.5 ${
                             isBulkConnectMode
-                                ? (isDark ? 'bg-cyan-500 text-white' : 'bg-cyan-500 text-white')
+                                ? (isDark ? 'bg-lime-500 text-zinc-950' : 'bg-lime-500 text-zinc-950')
                                 : (isDark ? 'bg-zinc-800 hover:bg-zinc-700 text-gray-300' : 'bg-gray-100 hover:bg-gray-200 text-gray-700')
                         }`}
                         title={isBulkConnectMode ? 'Select a target node to connect' : 'Connect selected nodes to another node'}
@@ -72,7 +72,7 @@ export const GroupToolbar: React.FC<GroupToolbarProps> = ({
                         <Icons.LayoutGrid size={14} /> Ungroup
                     </button>
                 ) : (
-                    <button onClick={onGroup} className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${isDark ? 'bg-cyan-600 hover:bg-cyan-500 text-white' : 'bg-cyan-500 hover:bg-cyan-400 text-white'}`}>
+                    <button onClick={onGroup} className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 ${isDark ? 'bg-lime-500 hover:bg-lime-400 text-zinc-950' : 'bg-lime-500 hover:bg-lime-400 text-zinc-950'}`}>
                         <Icons.LayoutGrid size={14} /> Group
                     </button>
                 )}

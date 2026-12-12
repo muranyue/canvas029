@@ -1,6 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Icons } from './Icons';
 import { NodeData, Connection, CanvasTransform, Point } from '../types';
+import { getClampedPortY } from './Nodes/BaseNode';
+
+const getBezierControlOffset = (sx: number, tx: number): number => {
+    const dx = tx - sx;
+    return dx >= 0
+        ? Math.min(240, Math.max(72, dx * 0.48))
+        : Math.min(260, Math.max(110, Math.abs(dx) * 0.5));
+};
 
 type ConnectionControlPoint = { connectionId: string; x: number; y: number };
 
@@ -65,6 +73,7 @@ interface ConnectionsLayerProps {
     nodeById: Map<string, NodeData>;
     transform: CanvasTransform;
     selectedConnectionId: string | null;
+    selectedNodeIds: Set<string>;
     isDark: boolean;
     dragMode: string;
     connectionStartNodeId: string | null;
@@ -74,7 +83,7 @@ interface ConnectionsLayerProps {
 }
 
 const ConnectionsLayerComponent: React.FC<ConnectionsLayerProps> = ({
-    connections, nodeById, transform, selectedConnectionId, isDark,
+    connections, nodeById, transform, selectedConnectionId, selectedNodeIds, isDark,
     dragMode, connectionStartNodeId, tempConnection,
     onSelectConnection, onRemoveConnection,
 }) => {
@@ -137,11 +146,10 @@ const ConnectionsLayerComponent: React.FC<ConnectionsLayerProps> = ({
         };
 
         const sx = source.x + source.width;
-        const sy = source.y + source.height / 2;
+        const sy = source.y + getClampedPortY(source.height, source.outputPortY);
         const tx = target.x;
-        const ty = target.y + target.height / 2;
-        const dist = Math.abs(tx - sx);
-        const cp = Math.min(80, Math.max(24, dist / 2));
+        const ty = target.y + getClampedPortY(target.height, target.inputPortY);
+        const cp = getBezierControlOffset(sx, tx);
         const point = getClosestBezierPoint(
             { x: sx, y: sy },
             { x: sx + cp, y: sy },
@@ -169,21 +177,57 @@ const ConnectionsLayerComponent: React.FC<ConnectionsLayerProps> = ({
         onSelectConnection(connId);
     }, [onSelectConnection, resolveConnectionControlPoint]);
 
+    const renderedConnections = connections.map((conn, index) => {
+        const source = nodeById.get(conn.sourceId);
+        const target = nodeById.get(conn.targetId);
+        if (!source || !target) return null;
+        const sx = source.x + source.width;
+        const sy = source.y + getClampedPortY(source.height, source.outputPortY);
+        const tx = target.x;
+        const ty = target.y + getClampedPortY(target.height, target.inputPortY);
+        const cp = getBezierControlOffset(sx, tx);
+        const d = `M ${sx} ${sy} C ${sx + cp} ${sy}, ${tx - cp} ${ty}, ${tx} ${ty}`;
+        const isSelected = selectedConnectionId === conn.id;
+        const isEndpointSelected = selectedNodeIds.has(conn.sourceId) || selectedNodeIds.has(conn.targetId);
+        const hasGradient = isEndpointSelected && !isSelected && Math.hypot(tx - sx, ty - sy) >= 1;
+        const gradId = `conn-grad-${index}-${conn.id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+        return { conn, sx, sy, tx, ty, d, isSelected, isEndpointSelected, hasGradient, gradId };
+    }).filter((item): item is NonNullable<typeof item> => item !== null);
+
     return (
         <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible z-0">
             <g transform={`translate(${transform.x},${transform.y}) scale(${transform.k})`}>
-                {connections.map(conn => {
-                    const source = nodeById.get(conn.sourceId);
-                    const target = nodeById.get(conn.targetId);
-                    if (!source || !target) return null;
-                    const sx = source.x + source.width;
-                    const sy = source.y + source.height / 2;
-                    const tx = target.x;
-                    const ty = target.y + target.height / 2;
-                    const dist = Math.abs(tx - sx);
-                    const cp = Math.min(80, Math.max(24, dist / 2));
-                    const d = `M ${sx} ${sy} C ${sx + cp} ${sy}, ${tx - cp} ${ty}, ${tx} ${ty}`;
-                    const isSelected = selectedConnectionId === conn.id;
+                <defs>
+                    {renderedConnections.map((item) => {
+                        if (!item.hasGradient) return null;
+                        return (
+                            <linearGradient
+                                key={item.gradId}
+                                id={item.gradId}
+                                gradientUnits="userSpaceOnUse"
+                                x1={item.sx}
+                                y1={item.sy}
+                                x2={item.tx}
+                                y2={item.ty}
+                            >
+                                {isDark ? (
+                                    <>
+                                        <stop offset="0%" stopColor="#bef264" />
+                                        <stop offset="55%" stopColor="#84cc16" />
+                                        <stop offset="100%" stopColor="#65a30d" />
+                                    </>
+                                ) : (
+                                    <>
+                                        <stop offset="0%" stopColor="#84cc16" />
+                                        <stop offset="55%" stopColor="#65a30d" />
+                                        <stop offset="100%" stopColor="#4d7c0f" />
+                                    </>
+                                )}
+                            </linearGradient>
+                        );
+                    })}
+                </defs>
+                {renderedConnections.map(({ conn, sx, sy, tx, ty, d, isSelected, isEndpointSelected, hasGradient, gradId }) => {
                     const isTrackingControl = connectionControlPoint?.connectionId === conn.id;
                     const showConnectionControl = isSelected;
                     const controlPoint = isTrackingControl
@@ -194,13 +238,42 @@ const ConnectionsLayerComponent: React.FC<ConnectionsLayerProps> = ({
                             key={conn.id}
                             className="pointer-events-auto cursor-pointer group"
                         >
+                            {isSelected && (
+                                <path
+                                    d={d}
+                                    stroke={isDark ? 'rgba(190,242,100,0.34)' : 'rgba(132,204,22,0.28)'}
+                                    strokeWidth={6}
+                                    strokeLinecap="round"
+                                    fill="none"
+                                    pointerEvents="none"
+                                />
+                            )}
+                            {!isSelected && isEndpointSelected && (
+                                <path
+                                    d={d}
+                                    stroke={isDark ? 'rgba(163,230,53,0.22)' : 'rgba(132,204,22,0.18)'}
+                                    strokeWidth={5}
+                                    strokeLinecap="round"
+                                    fill="none"
+                                    pointerEvents="none"
+                                />
+                            )}
                             <path
                                 d={d}
-                                stroke={isSelected ? (isDark ? "#ffffff" : "#000000") : (isDark ? "#52525b" : "#a1a1aa")}
-                                strokeWidth={2}
+                                stroke={
+                                    isSelected
+                                        ? (isDark ? '#bef264' : '#4d7c0f')
+                                        : hasGradient
+                                        ? `url(#${gradId})`
+                                        : isEndpointSelected
+                                        ? (isDark ? '#84cc16' : '#65a30d')
+                                        : (isDark ? '#52525b' : '#a1a1aa')
+                                }
+                                strokeWidth={isSelected ? 2.4 : isEndpointSelected ? 2 : 1.8}
+                                strokeLinecap="round"
                                 fill="none"
                                 pointerEvents="none"
-                                className="transition-colors duration-200 group-hover:stroke-cyan-500"
+                                className="transition-colors duration-200 group-hover:stroke-lime-400"
                             />
                             <path
                                 d={d}
@@ -251,8 +324,20 @@ const ConnectionsLayerComponent: React.FC<ConnectionsLayerProps> = ({
                 {dragMode === 'CONNECT' && connectionStartNodeId && tempConnection && (() => {
                     const startNode = nodeById.get(connectionStartNodeId);
                     if (!startNode) return null;
+                    const sx = startNode.x + startNode.width;
+                    const sy = startNode.y + getClampedPortY(startNode.height, startNode.outputPortY);
+                    const tx = tempConnection.x;
+                    const ty = tempConnection.y;
+                    const cp = getBezierControlOffset(sx, tx);
                     return (
-                        <path d={`M ${startNode.x + startNode.width} ${startNode.y + startNode.height / 2} L ${tempConnection.x} ${tempConnection.y}`} stroke={isDark ? "#52525b" : "#a1a1aa"} strokeWidth={2} strokeDasharray="5,5" fill="none" />
+                        <path
+                            d={`M ${sx} ${sy} C ${sx + cp} ${sy}, ${tx - cp} ${ty}, ${tx} ${ty}`}
+                            stroke={isDark ? '#a3e635' : '#65a30d'}
+                            strokeWidth={2}
+                            strokeDasharray="6,5"
+                            strokeLinecap="round"
+                            fill="none"
+                        />
                     );
                 })()}
             </g>
@@ -270,7 +355,9 @@ const ConnectionsLayerComponent: React.FC<ConnectionsLayerProps> = ({
 const sameNodeGeometry = (a?: NodeData, b?: NodeData): boolean => {
     if (a === b) return true;
     if (!a || !b) return false;
-    return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+    return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height &&
+        (a.inputPortY ?? 0.5) === (b.inputPortY ?? 0.5) &&
+        (a.outputPortY ?? 0.5) === (b.outputPortY ?? 0.5);
 };
 
 export const ConnectionsLayer = React.memo(ConnectionsLayerComponent, (prev, next) => {
@@ -283,6 +370,13 @@ export const ConnectionsLayer = React.memo(ConnectionsLayerComponent, (prev, nex
     if (prev.tempConnection !== next.tempConnection) return false;
     if (prev.onSelectConnection !== next.onSelectConnection) return false;
     if (prev.onRemoveConnection !== next.onRemoveConnection) return false;
+
+    if (prev.selectedNodeIds !== next.selectedNodeIds) {
+        for (const conn of next.connections) {
+            if (prev.selectedNodeIds.has(conn.sourceId) !== next.selectedNodeIds.has(conn.sourceId)) return false;
+            if (prev.selectedNodeIds.has(conn.targetId) !== next.selectedNodeIds.has(conn.targetId)) return false;
+        }
+    }
 
     if (prev.nodeById === next.nodeById) return true;
     for (const conn of next.connections) {

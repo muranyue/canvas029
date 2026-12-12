@@ -223,8 +223,8 @@ export const Sd2AssetLibraryModal: React.FC<Sd2AssetLibraryModalProps> = ({
   const cardBg = isDark ? "bg-[#10151e] border-zinc-700" : "bg-gray-50 border-gray-200";
   const uploadZoneClass = isDraggingFile
     ? isDark
-      ? "border-cyan-400 bg-cyan-500/10"
-      : "border-cyan-400 bg-cyan-50"
+      ? "border-lime-400 bg-lime-500/10"
+      : "border-lime-400 bg-lime-50"
     : isDark
     ? "border-zinc-700 bg-black/20 hover:border-zinc-500"
     : "border-gray-300 bg-white hover:border-gray-400";
@@ -245,7 +245,7 @@ export const Sd2AssetLibraryModal: React.FC<Sd2AssetLibraryModalProps> = ({
       >
         <div className={`px-5 py-4 border-b flex items-center justify-between ${isDark ? "border-zinc-800" : "border-gray-200"}`}>
           <div className="flex items-center gap-2">
-            <Icons.Album size={18} className="text-cyan-400" />
+            <Icons.Album size={18} className="text-lime-400" />
             <h2 className="text-sm font-bold tracking-wide">SD2.0 Asset Library</h2>
           </div>
           <button
@@ -271,8 +271,8 @@ export const Sd2AssetLibraryModal: React.FC<Sd2AssetLibraryModalProps> = ({
                     className={`w-full rounded-xl border px-3 py-3 text-left transition-colors ${
                       active
                         ? isDark
-                          ? "bg-cyan-500/10 border-cyan-500/60 text-cyan-300"
-                          : "bg-cyan-50 border-cyan-200 text-cyan-700"
+                          ? "bg-lime-500/10 border-lime-500/60 text-lime-300"
+                          : "bg-lime-50 border-lime-200 text-lime-700"
                         : isDark
                         ? "bg-zinc-900 border-zinc-800 hover:border-zinc-600 text-zinc-200"
                         : "bg-white border-gray-200 hover:border-gray-300 text-gray-700"
@@ -287,8 +287,8 @@ export const Sd2AssetLibraryModal: React.FC<Sd2AssetLibraryModalProps> = ({
                         className={`text-[11px] px-2 py-0.5 rounded-full ${
                           active
                             ? isDark
-                              ? "bg-cyan-500/20 text-cyan-200"
-                              : "bg-cyan-100 text-cyan-700"
+                              ? "bg-lime-500/20 text-lime-200"
+                              : "bg-lime-100 text-lime-700"
                             : isDark
                             ? "bg-zinc-800 text-zinc-400"
                             : "bg-gray-100 text-gray-500"
@@ -384,7 +384,7 @@ export const Sd2AssetLibraryModal: React.FC<Sd2AssetLibraryModalProps> = ({
                       ? isDark
                         ? "bg-zinc-700 text-zinc-500"
                         : "bg-gray-200 text-gray-400"
-                      : "bg-cyan-500 text-white hover:bg-cyan-400"
+                      : "bg-lime-500 text-zinc-950 hover:bg-lime-400"
                   }`}
                 >
                   {isSubmitting ? "Uploading..." : "Upload Resource"}
@@ -470,7 +470,7 @@ export const Sd2AssetLibraryModal: React.FC<Sd2AssetLibraryModalProps> = ({
 
                         <button
                           className={`mt-2 text-[11px] font-semibold ${
-                            isDark ? "text-cyan-300 hover:text-cyan-200" : "text-cyan-700 hover:text-cyan-600"
+                            isDark ? "text-lime-300 hover:text-lime-200" : "text-lime-700 hover:text-lime-600"
                           }`}
                           onClick={() => setExpandedId(expanded ? null : item.assetId)}
                         >

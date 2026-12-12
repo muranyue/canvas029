@@ -7,6 +7,8 @@ import { generateKlingO1Video, generateKlingStandardVideo } from "./kling";
 import { generateAlibailianVideo } from "./alibailian";
 import { generateViduVideo } from "./vidu";
 import { generateSD2Video } from "./sd2";
+import { generateSD25Video, generateSD25FastVideo } from "./sd25";
+import { generateHappyWanVideo, generateHappyWanPrimeVideo } from "./happywan";
 import { fetchThirdParty, constructUrl } from "../network";
 
 // --- Base Rules ---
@@ -170,6 +172,57 @@ export const WanHandler = {
     }
 };
 
+const HAPPYWAN_DURATIONS = Array.from({ length: 42 }, (_, index) => `${index + 4}s`);
+
+export const HappyWanHandler = {
+    rules: {
+        resolutions: ['480p', '720p', '1080p'],
+        durations: HAPPYWAN_DURATIONS,
+        ratios: ['16:9', '9:16', '4:3', '3:4', '1:1', '21:9', 'adaptive'],
+        maxInputImages: 50
+    },
+    generate: async (cfg: ModelConfig, prompt: string, params: any) => {
+        const mediaInputs = Array.isArray(params.inputMedia)
+            ? params.inputMedia
+            : (Array.isArray(params.inputImages)
+                ? params.inputImages.map((src: string) => ({ src, isVideo: false }))
+                : []);
+        return await generateHappyWanVideo(
+            cfg,
+            prompt,
+            params.aspectRatio,
+            params.resolution,
+            params.duration,
+            mediaInputs,
+            !!params.isStartEndMode
+        );
+    }
+};
+
+export const HappyWanPrimeHandler = {
+    rules: {
+        resolutions: ['720p'],
+        durations: HAPPYWAN_DURATIONS,
+        ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+        maxInputImages: 50
+    },
+    generate: async (cfg: ModelConfig, prompt: string, params: any) => {
+        const mediaInputs = Array.isArray(params.inputMedia)
+            ? params.inputMedia
+            : (Array.isArray(params.inputImages)
+                ? params.inputImages.map((src: string) => ({ src, isVideo: false }))
+                : []);
+        return await generateHappyWanPrimeVideo(
+            cfg,
+            prompt,
+            params.aspectRatio,
+            params.resolution,
+            params.duration,
+            mediaInputs
+        );
+    }
+};
+
 export const Grok3Handler = {
     rules: { resolutions: ['720p', '1080p'], durations: ['6s', '10s'], ratios: ['1:1', '3:2', '2:3'], maxInputImages: 8 },
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
@@ -230,6 +283,56 @@ export const SD2Handler = {
     }
 };
 
+const SD25_DURATIONS = Array.from({ length: 27 }, (_, index) => `${index + 4}s`);
+
+export const SD25Handler = {
+    rules: {
+        resolutions: ['720p'],
+        durations: SD25_DURATIONS,
+        ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+        maxInputImages: 30
+    },
+    generate: async (cfg: ModelConfig, prompt: string, params: any) => {
+        const mediaInputs = Array.isArray(params.inputMedia)
+            ? params.inputMedia
+            : (Array.isArray(params.inputImages)
+                ? params.inputImages.map((src: string) => ({ src, isVideo: false }))
+                : []);
+        return await generateSD25Video(
+            cfg,
+            prompt,
+            params.aspectRatio,
+            params.resolution,
+            params.duration,
+            mediaInputs
+        );
+    }
+};
+
+export const SD25FastHandler = {
+    rules: {
+        resolutions: ['480p', '720p'],
+        durations: SD25_DURATIONS,
+        ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+        maxInputImages: 10
+    },
+    generate: async (cfg: ModelConfig, prompt: string, params: any) => {
+        const mediaInputs = Array.isArray(params.inputMedia)
+            ? params.inputMedia
+            : (Array.isArray(params.inputImages)
+                ? params.inputImages.map((src: string) => ({ src, isVideo: false }))
+                : []);
+        return await generateSD25FastVideo(
+            cfg,
+            prompt,
+            params.aspectRatio,
+            params.resolution,
+            params.duration,
+            mediaInputs
+        );
+    }
+};
+
 export const VIDEO_HANDLERS: Record<string, any> = {
     'Sora 2': Sora2Handler,
     'Veo 3.1 Fast': VeoFastHandler,
@@ -255,6 +358,8 @@ export const VIDEO_HANDLERS: Record<string, any> = {
 
     'Wan2.6': WanHandler,
     'Wan2.5': WanHandler,
+    'HappyWan': HappyWanHandler,
+    'HappyWan Prime': HappyWanPrimeHandler,
     
     'Grok video 3': Grok3Handler,
     
@@ -264,5 +369,7 @@ export const VIDEO_HANDLERS: Record<string, any> = {
     'Vidu Q3 Pro': ViduQ3Handler,
     'Vidu Q3 Turbo': ViduQ3Handler,
     'SD 2.0 Fast': SD2Handler,
-    'SD 2.0 Pro': SD2Handler
+    'SD 2.0 Pro': SD2Handler,
+    'SD 2.5': SD25Handler,
+    'SD 2.5 Fast': SD25FastHandler
 };

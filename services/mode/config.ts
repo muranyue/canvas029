@@ -67,6 +67,22 @@ export const MODEL_REGISTRY: Record<string, ModelDef> = {
       defaultEndpoint: 'https://duomiapi.com/v1/images/generations?async=true',
       defaultQueryEndpoint: '/v1/tasks/{id}'
   },
+  'GPT Image 2.6 Flare': {
+      id: 'gpt-image-2.6-flare',
+      name: 'GPT Image 2.6 Flare',
+      type: 'IMAGE_GEN',
+      category: 'IMAGE',
+      defaultEndpoint: 'https://duomiapi.com/v1/images/generations?async=true',
+      defaultQueryEndpoint: '/v1/tasks/{id}'
+  },
+  'GPT Image 2.6 Sunburst': {
+      id: 'gpt-image-2.6-sunburst',
+      name: 'GPT Image 2.6 Sunburst',
+      type: 'IMAGE_GEN',
+      category: 'IMAGE',
+      defaultEndpoint: 'https://duomiapi.com/v1/images/generations?async=true',
+      defaultQueryEndpoint: '/v1/tasks/{id}'
+  },
   'Zimage': { id: 'z-image-turbo', name: 'Qwen Zimage', type: 'IMAGE_GEN', category: 'IMAGE', defaultEndpoint: '/v1/images/generations' },
   'Qwenedit': { id: 'qwen-image-edit-2509', name: 'Qwen Edit', type: 'IMAGE_GEN', category: 'IMAGE', defaultEndpoint: '/v1/images/generations' },
 
@@ -98,8 +114,8 @@ export const MODEL_REGISTRY: Record<string, ModelDef> = {
       name: 'Minmax H3',
       type: 'VIDEO_GEN_MINIMAX',
       category: 'VIDEO',
-      defaultBaseUrl: 'https://autodl.art',
-      defaultEndpoint: '/api/v1/comfyui/comfyui_workflow/minimax_h3_lightx2v_no_pic',
+      defaultBaseUrl: 'https://www.autodl.art',
+      defaultEndpoint: '/api/v1/comfyui/comfyui_workflow/minimax_h3_zm_u24',
       defaultQueryEndpoint: '/api/v1/comfyui/comfyui_workflow/result/{task_id}'
   },
   
@@ -132,6 +148,26 @@ export const MODEL_REGISTRY: Record<string, ModelDef> = {
       category: 'VIDEO', 
       defaultEndpoint: '/alibailian/api/v1/services/aigc/video-generation/video-synthesis',
       defaultQueryEndpoint: '/alibailian/api/v1/tasks/{id}'
+  },
+  'HappyWan': {
+      id: 'HJ-Happywan',
+      name: 'HappyWan',
+      type: 'VIDEO_GEN_STD',
+      category: 'VIDEO',
+      defaultBaseUrl: 'https://maxforai.top',
+      defaultEndpoint: '/v1/videos',
+      defaultQueryEndpoint: '/v1/videos/{task_id}',
+      defaultDownloadEndpoint: '/v1/v/{task_id}'
+  },
+  'HappyWan Prime': {
+      id: 'DM-Happywan-prime',
+      name: 'HappyWan Prime',
+      type: 'VIDEO_GEN_STD',
+      category: 'VIDEO',
+      defaultBaseUrl: 'https://maxforai.top',
+      defaultEndpoint: '/v1/videos',
+      defaultQueryEndpoint: '/v1/videos/{task_id}',
+      defaultDownloadEndpoint: '/v1/v/{task_id}'
   },
   
   'Grok video 3': {
@@ -201,6 +237,26 @@ export const MODEL_REGISTRY: Record<string, ModelDef> = {
       defaultBaseUrl: 'https://ai.t8star.cn',
       defaultEndpoint: '/seedance/v3/contents/generations/tasks',
       defaultQueryEndpoint: '/seedance/v3/contents/generations/tasks/{task_id}'
+  },
+  'SD 2.5': {
+      id: 'XB-SD2.5-30参',
+      name: 'SD 2.5',
+      type: 'VIDEO_GEN_STD',
+      category: 'VIDEO',
+      defaultBaseUrl: 'https://maxforai.top',
+      defaultEndpoint: '/v1/videos',
+      defaultQueryEndpoint: '/v1/videos/{task_id}',
+      defaultDownloadEndpoint: '/v1/v/{task_id}'
+  },
+  'SD 2.5 Fast': {
+      id: '官转sd2.5Flash-条',
+      name: 'SD 2.5 Fast',
+      type: 'VIDEO_GEN_STD',
+      category: 'VIDEO',
+      defaultBaseUrl: 'https://maxforai.top',
+      defaultEndpoint: '/v1/videos',
+      defaultQueryEndpoint: '/v1/videos/{task_id}',
+      defaultDownloadEndpoint: '/v1/v/{task_id}'
   },
   
   ...customModels
@@ -277,6 +333,37 @@ const normalizeStoredModelConfig = (modelName: string, parsed: any, def: ModelDe
         };
     }
 
+    const isMinmaxH3 = modelName === 'Minmax H3';
+    if (isMinmaxH3) {
+        const normalizedBaseUrl = String(baseConfig.baseUrl || '').trim();
+        const normalizedEndpoint = String(baseConfig.endpoint || '').trim();
+        const hasLegacyBaseUrl = /^https?:\/\/autodl\.art\/?$/i.test(normalizedBaseUrl);
+        const hasLegacyEndpoint = /(?:^|\/)api\/v1\/comfyui\/comfyui_workflow\/minimax_h3_lightx2v_no_pic\/?$/i.test(normalizedEndpoint);
+
+        return {
+            ...baseConfig,
+            baseUrl: hasLegacyBaseUrl ? (def.defaultBaseUrl || baseConfig.baseUrl) : baseConfig.baseUrl,
+            endpoint: hasLegacyEndpoint ? def.defaultEndpoint : baseConfig.endpoint,
+        };
+    }
+
+    if (modelName === 'HappyWan') {
+        const normalizedModelId = String(baseConfig.modelId || '').trim();
+        if (normalizedModelId === 'DM-Happywan-prime') {
+            if (typeof window !== 'undefined' && baseConfig.key && !localStorage.getItem(getStorageKey('HappyWan Prime'))) {
+                localStorage.setItem(
+                    getStorageKey('HappyWan Prime'),
+                    JSON.stringify({ ...baseConfig, modelId: 'DM-Happywan-prime' })
+                );
+            }
+            return {
+                ...baseConfig,
+                modelId: def.id,
+            };
+        }
+        return baseConfig;
+    }
+
     if (modelName !== 'Grok video 3') {
         return baseConfig;
     }
@@ -325,6 +412,26 @@ export const getModelConfig = (modelName: string): ModelConfig => {
                 localStorage.setItem(getStorageKey(modelName), serializedNormalized);
             }
             return normalized;
+        }
+        if (modelName === 'HappyWan Prime') {
+            const legacyHappyWan = localStorage.getItem(getStorageKey('HappyWan'));
+            if (legacyHappyWan) {
+                try {
+                    const parsedLegacy = JSON.parse(legacyHappyWan);
+                    if (parsedLegacy?.modelId === 'DM-Happywan-prime' && parsedLegacy?.key) {
+                        return {
+                            baseUrl: parsedLegacy.baseUrl || def.defaultBaseUrl || EnvConfig.DEFAULT_BASE_URL,
+                            key: parsedLegacy.key,
+                            modelId: def.id,
+                            endpoint: parsedLegacy.endpoint || def.defaultEndpoint,
+                            queryEndpoint: parsedLegacy.queryEndpoint || def.defaultQueryEndpoint || '',
+                            downloadEndpoint: parsedLegacy.downloadEndpoint || def.defaultDownloadEndpoint || '',
+                        };
+                    }
+                } catch (_err) {
+                    // Ignore malformed legacy config
+                }
+            }
         }
     }
 

@@ -31,7 +31,7 @@ export const ZoomControls: React.FC<ZoomControlsProps> = ({
                 <button
                     onClick={onToggleMinimap}
                     onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); onToggleMinimap(); }}
-                    className={`hidden md:block p-1 rounded-full transition-colors ${isDark ? 'hover:bg-zinc-700 text-gray-400 hover:text-white' : 'hover:bg-gray-100 text-gray-500 hover:text-black'} ${showMinimap ? (isDark ? 'text-cyan-400' : 'text-cyan-600') : ''}`}
+                    className={`hidden md:block p-1 rounded-full transition-colors ${isDark ? 'hover:bg-zinc-700 text-gray-400 hover:text-white' : 'hover:bg-gray-100 text-gray-500 hover:text-black'} ${showMinimap ? (isDark ? 'text-lime-400' : 'text-lime-600') : ''}`}
                     title={showMinimap ? "Hide Minimap" : "Show Minimap"}
                 >
                     <Icons.Map size={16} />
@@ -45,7 +45,7 @@ export const ZoomControls: React.FC<ZoomControlsProps> = ({
                 >
                     <Icons.Maximize2 size={16} />
                 </button>
-                <input type="range" min="0.4" max="2" step="0.1" value={transform.k} onChange={onZoomChange} className="w-20 h-1 accent-cyan-500 cursor-pointer" />
+                <input type="range" min="0.4" max="2" step="0.1" value={transform.k} onChange={onZoomChange} className="w-20 h-1 accent-lime-500 cursor-pointer" />
                 <span className={`text-xs font-mono w-8 text-right ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>{Math.round(transform.k * 100)}%</span>
             </div>
         </div>

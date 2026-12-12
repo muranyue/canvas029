@@ -173,7 +173,7 @@ const MinimapComponent: React.FC<MinimapProps> = ({ nodes, transform, viewportSi
     // Styles
     const bgClass = isDark ? 'bg-[#18181B] border-zinc-700' : 'bg-white border-gray-200';
     const nodeClass = isDark ? 'bg-zinc-600' : 'bg-gray-300';
-    const viewportBorder = isDark ? 'border-cyan-500/80' : 'border-cyan-600/80';
+    const viewportBorder = isDark ? 'border-lime-500/80' : 'border-lime-600/80';
 
     return (
         <div 

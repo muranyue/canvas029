@@ -12,6 +12,8 @@ export interface NodeInputMedia {
   src: string;
   isVideo: boolean;
   isAudio?: boolean;
+  title?: string;
+  connectionId?: string;
   sourceNodeId?: string;
   audioFile?: File;
   audioUrlExpiresAt?: number;
@@ -60,6 +62,8 @@ export interface NodeData {
 
   // UI State
   activeToolbarItem?: string;
+  inputPortY?: number;
+  outputPortY?: number;
   
   // Group Styling
   color?: string;

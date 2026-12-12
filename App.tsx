@@ -11,6 +11,7 @@ import { CanvasArea } from './components/CanvasArea';
 import { ImageCropModal, ImageCropResult } from './components/ImageCropModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Sd2AssetLibraryModal } from './components/Sd2AssetLibraryModal';
+import { CanvasAssetPickerModal } from './components/CanvasAssetPickerModal';
 import {
     useCanvasState,
     useNodeOperations,
@@ -51,6 +52,7 @@ const CanvasWithSidebar: React.FC = () => {
     const draggingNodesRef = useRef<Set<string>>(new Set());
     const touchStartRef = useRef<{ x: number; y: number; dist: number; centerX: number; centerY: number } | null>(null);
     const [isSd2AssetLibraryOpen, setIsSd2AssetLibraryOpen] = useState(false);
+    const [assetPickerTargetNodeId, setAssetPickerTargetNodeId] = useState<string | null>(null);
     const [renderModeOverride, setRenderModeOverride] = useState<'AUTO' | 'FULL' | 'CULL'>('AUTO');
     const [draggingNodeIds, setDraggingNodeIds] = useState<Set<string>>(new Set());
     const [bulkConnectSourceIds, setBulkConnectSourceIds] = useState<Set<string> | null>(null);
@@ -297,7 +299,7 @@ const CanvasWithSidebar: React.FC = () => {
                             <p className="text-sm opacity-70 mb-3">画布遇到意外错误。你的工作已自动保存，可尝试恢复或刷新页面。</p>
                             <pre className={`text-xs rounded-lg p-3 mb-4 overflow-auto max-h-32 whitespace-pre-wrap break-words ${isDark ? 'bg-black/40 text-red-300' : 'bg-red-50 text-red-600'}`}>{error.message}</pre>
                             <div className="flex gap-2">
-                                <button onClick={reset} className="px-4 py-2 rounded-lg text-sm font-medium transition-colors bg-cyan-600 hover:bg-cyan-500 text-white">重试</button>
+                                <button onClick={reset} className="px-4 py-2 rounded-lg text-sm font-medium transition-colors bg-lime-600 hover:bg-lime-500 text-white">重试</button>
                                 <button onClick={() => window.location.reload()} className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors border ${isDark ? 'border-zinc-700 hover:bg-zinc-800 text-gray-300' : 'border-gray-300 hover:bg-gray-100 text-gray-700'}`}>刷新页面</button>
                             </div>
                         </div>
@@ -320,6 +322,7 @@ const CanvasWithSidebar: React.FC = () => {
                 bulkConnectSourceIds={bulkConnectSourceIds}
                 draggingNodeIds={draggingNodeIds}
                 tempConnection={tempConnection}
+                alignmentGuides={handlers.alignmentGuides}
                 suggestedNodes={suggestedNodes}
                 showMinimap={showMinimap}
                 showColorPicker={showColorPicker}
@@ -368,6 +371,7 @@ const CanvasWithSidebar: React.FC = () => {
                 handleResetZoom={handlers.handleResetZoom}
                 handleZoom={handlers.handleZoom}
                 removeConnection={removeConnection}
+                onOpenAssetPicker={setAssetPickerTargetNodeId}
                 setShowMinimap={canvasState.setShowMinimap}
                 handleNavigate={handlers.handleNavigate}
             />
@@ -427,6 +431,18 @@ const CanvasWithSidebar: React.FC = () => {
                 isOpen={isSd2AssetLibraryOpen}
                 isDark={isDark}
                 onClose={() => setIsSd2AssetLibraryOpen(false)}
+            />
+
+            <CanvasAssetPickerModal
+                isOpen={!!assetPickerTargetNodeId}
+                targetNode={assetPickerTargetNodeId ? (nodeById.get(assetPickerTargetNodeId) || null) : null}
+                nodes={nodes}
+                connections={connections}
+                isDark={isDark}
+                onClose={() => setAssetPickerTargetNodeId(null)}
+                onConnect={createConnection}
+                onDisconnect={removeConnection}
+                onPreview={(media) => setPreviewMedia(media)}
             />
         </div>
     );

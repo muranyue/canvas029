@@ -15,6 +15,8 @@ interface NodeContentProps {
   selected?: boolean;
   showControls?: boolean;
   inputs?: NodeInputMedia[];
+  onRemoveInput?: (connectionId: string) => void;
+  onOpenAssetPicker?: (nodeId: string) => void;
   onCrop?: (id: string) => void;
   onMaximize?: (id: string, media?: { url: string; type: 'image' | 'video' }) => void;
   onDownload?: (id: string) => void;
@@ -60,6 +62,7 @@ export const NodeContent = memo(NodeContentComponent, (prev, next) => {
                     prev.inputs[i].isVideo !== next.inputs[i].isVideo ||
                     prev.inputs[i].isAudio !== next.inputs[i].isAudio ||
                     prev.inputs[i].sourceNodeId !== next.inputs[i].sourceNodeId ||
+                    prev.inputs[i].connectionId !== next.inputs[i].connectionId ||
                     prev.inputs[i].audioFile !== next.inputs[i].audioFile ||
                     prev.inputs[i].audioUrlExpiresAt !== next.inputs[i].audioUrlExpiresAt) return false;
              } 

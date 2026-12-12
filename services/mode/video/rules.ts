@@ -1,10 +1,12 @@
 
 import { VideoModelRules, VideoConstraints } from "../types";
 
-export const videoModels = ['Sora 2', 'Veo 3.1 Fast', 'Veo 3.1 Pro', 'omni-flash', 'Hailuo 2.0', 'Hailuo 2.3', 'Minmax H3', 'Kling O1 Std', 'Kling O1 Pro', 'Jmeng 3.5', 'Kling 2.6 ProNS', 'Kling 2.6 ProYS', 'Kling 2.5 Std', 'Kling 2.5 Pro', 'Wan2.6', 'Wan2.5', 'Doubao Video', 'Grok video 3', 'Vidu Q2 Pro', 'Vidu Q2 Turbo', 'Vidu Q3', 'Vidu Q3 Pro', 'Vidu Q3 Turbo', 'SD 2.0 Fast', 'SD 2.0 Pro'];
+export const videoModels = ['Sora 2', 'Veo 3.1 Fast', 'Veo 3.1 Pro', 'omni-flash', 'Hailuo 2.0', 'Hailuo 2.3', 'Minmax H3', 'Kling O1 Std', 'Kling O1 Pro', 'Jmeng 3.5', 'Kling 2.6 ProNS', 'Kling 2.6 ProYS', 'Kling 2.5 Std', 'Kling 2.5 Pro', 'Wan2.6', 'Wan2.5', 'HappyWan', 'HappyWan Prime', 'Doubao Video', 'Grok video 3', 'Vidu Q2 Pro', 'Vidu Q2 Turbo', 'Vidu Q3', 'Vidu Q3 Pro', 'Vidu Q3 Turbo', 'SD 2.0 Fast', 'SD 2.0 Pro', 'SD 2.5', 'SD 2.5 Fast'];
 export const videoDurations = ['1s', '2s', '3s', '4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s', '16s', '25s'];
+const HAPPYWAN_DURATIONS = Array.from({ length: 42 }, (_, index) => `${index + 4}s`);
+const SD25_DURATIONS = Array.from({ length: 27 }, (_, index) => `${index + 4}s`);
 
-export const getVideoConstraints = (modelName: string, resolution: string | undefined, duration: string | undefined, inputCount: number): VideoConstraints => {
+export const getVideoConstraints = (modelName: string, resolution: string | undefined, duration: string | undefined, inputCount: number, hasAudioOrVideoInput: boolean = false): VideoConstraints => {
     const isDoubaoVideo = modelName === 'Doubao Video';
     const isMinmaxH3 = modelName === 'Minmax H3';
     const isHailuo = modelName === 'Hailuo 2.0' || modelName === 'Hailuo 2.3';
@@ -14,11 +16,15 @@ export const getVideoConstraints = (modelName: string, resolution: string | unde
     const isKlingStd = modelName.includes('Kling 2.');
     const isGrok = modelName === 'Grok Video' || modelName === 'Grok video 3';
     const isSora = modelName === 'Sora 2';
-    const isWan = modelName.includes('Wan');
+    const isHappyWan = modelName === 'HappyWan';
+    const isHappyWanPrime = modelName === 'HappyWan Prime';
+    const isWan = !isHappyWan && !isHappyWanPrime && modelName.includes('Wan');
     const isVidu = modelName.startsWith('Vidu');
     const isViduQ3 = modelName === 'Vidu Q3' || modelName === 'Vidu Q3 Pro' || modelName === 'Vidu Q3 Turbo';
     const isViduQ2 = modelName === 'Vidu Q2 Pro' || modelName === 'Vidu Q2 Turbo';
     const isSD2 = modelName === 'SD 2.0 Fast' || modelName === 'SD 2.0 Pro';
+    const isSD25 = modelName === 'SD 2.5';
+    const isSD25Fast = modelName === 'SD 2.5 Fast';
 
     let resOptions = ['480p', '720p', '1080p'];
     let disabledRes: string[] = [];
@@ -81,6 +87,16 @@ export const getVideoConstraints = (modelName: string, resolution: string | unde
         disabledRatios = ['1:1', '3:4', '4:3'];
         const allowed = ['10s', '15s'];
         disabledDurations = videoDurations.filter(d => !allowed.includes(d));
+    } else if (isHappyWan) {
+        resOptions = ['480p', '720p', '1080p'];
+        disabledRes = [];
+        disabledRatios = [];
+        disabledDurations = [];
+    } else if (isHappyWanPrime) {
+        resOptions = ['720p'];
+        disabledRes = [];
+        disabledRatios = [];
+        disabledDurations = [];
     } else if (isWan) {
         // Wan: 720p, 1080p. Duration 5s, 10s.
         resOptions = ['720p', '1080p'];
@@ -108,12 +124,23 @@ export const getVideoConstraints = (modelName: string, resolution: string | unde
         disabledRatios = [];
         const allowed = ['4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s'];
         disabledDurations = videoDurations.filter(d => !allowed.includes(d));
+    } else if (isSD25) {
+        resOptions = ['720p'];
+        disabledRes = [];
+        disabledRatios = [];
+        const requiresMin5s = inputCount > 9 || hasAudioOrVideoInput;
+        disabledDurations = requiresMin5s ? ['4s'] : [];
+    } else if (isSD25Fast) {
+        resOptions = ['480p', '720p'];
+        disabledRes = [];
+        disabledRatios = [];
+        disabledDurations = [];
     }
 
     return { resOptions, disabledRes, disabledRatios, disabledDurations };
 };
 
-export const getAutoCorrectedVideoSettings = (modelName: string, resolution: string | undefined, duration: string | undefined, inputCount: number): { resolution?: string, duration?: string, aspectRatio?: string } => {
+export const getAutoCorrectedVideoSettings = (modelName: string, resolution: string | undefined, duration: string | undefined, inputCount: number, hasAudioOrVideoInput: boolean = false): { resolution?: string, duration?: string, aspectRatio?: string } => {
     const isMinmaxH3 = modelName === 'Minmax H3';
     const isHailuo = modelName === 'Hailuo 2.0' || modelName === 'Hailuo 2.3';
     const isVeo = modelName === 'Veo 3.1 Fast' || modelName === 'Veo 3.1 Pro' || modelName === 'omni-flash';
@@ -122,11 +149,15 @@ export const getAutoCorrectedVideoSettings = (modelName: string, resolution: str
     const isKlingStd = modelName.includes('Kling 2.');
     const isGrok = modelName === 'Grok Video' || modelName === 'Grok video 3';
     const isSora = modelName === 'Sora 2';
-    const isWan = modelName.includes('Wan');
+    const isHappyWan = modelName === 'HappyWan';
+    const isHappyWanPrime = modelName === 'HappyWan Prime';
+    const isWan = !isHappyWan && !isHappyWanPrime && modelName.includes('Wan');
     const isVidu = modelName.startsWith('Vidu');
     const isViduQ3 = modelName === 'Vidu Q3' || modelName === 'Vidu Q3 Pro' || modelName === 'Vidu Q3 Turbo';
     const isViduQ2 = modelName === 'Vidu Q2 Pro' || modelName === 'Vidu Q2 Turbo';
     const isSD2 = modelName === 'SD 2.0 Fast' || modelName === 'SD 2.0 Pro';
+    const isSD25 = modelName === 'SD 2.5';
+    const isSD25Fast = modelName === 'SD 2.5 Fast';
     
     let updates: { resolution?: string, duration?: string, aspectRatio?: string } = {};
 
@@ -161,6 +192,12 @@ export const getAutoCorrectedVideoSettings = (modelName: string, resolution: str
     } else if (isSora) {
         if (!['10s', '15s'].includes(duration || '')) updates.duration = '10s';
         if (resolution === '480p') updates.resolution = '720p';
+    } else if (isHappyWan) {
+        if (!['480p', '720p', '1080p'].includes(resolution || '')) updates.resolution = '720p';
+        if (!HAPPYWAN_DURATIONS.includes(duration || '')) updates.duration = '5s';
+    } else if (isHappyWanPrime) {
+        if (resolution !== '720p') updates.resolution = '720p';
+        if (!HAPPYWAN_DURATIONS.includes(duration || '')) updates.duration = '5s';
     } else if (isWan) {
         if (resolution === '480p') updates.resolution = '720p';
         if (!['5s', '10s'].includes(duration || '')) updates.duration = '5s';
@@ -173,6 +210,18 @@ export const getAutoCorrectedVideoSettings = (modelName: string, resolution: str
     } else if (isSD2) {
         if (!['480p', '720p', '1080p'].includes(resolution || '')) updates.resolution = '720p';
         if (!['4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s'].includes(duration || '')) updates.duration = '5s';
+    } else if (isSD25) {
+        if (resolution !== '720p') updates.resolution = '720p';
+        const requiresMin5s = inputCount > 9 || hasAudioOrVideoInput;
+        const parsed = parseInt(String(duration || ''), 10);
+        if (!SD25_DURATIONS.includes(duration || '')) {
+            updates.duration = requiresMin5s ? '5s' : '4s';
+        } else if (requiresMin5s && parsed < 5) {
+            updates.duration = '5s';
+        }
+    } else if (isSD25Fast) {
+        if (!['480p', '720p'].includes(resolution || '')) updates.resolution = '480p';
+        if (!SD25_DURATIONS.includes(duration || '')) updates.duration = '5s';
     }
     return updates;
 };

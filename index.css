@@ -48,6 +48,21 @@
     user-select: none !important;
 }
 
+/* Keep contenteditable placeholders on the same text baseline as the caret. */
+.editable-input-placeholder-visible::before {
+    content: attr(data-placeholder);
+    display: block;
+    pointer-events: none;
+    color: #71717a;
+    font: inherit;
+    line-height: inherit;
+    white-space: pre-wrap;
+}
+
+.editable-input-light.editable-input-placeholder-visible::before {
+    color: #9ca3af;
+}
+
 /* ============================================
    桌面端样式 - 使用030项目的标准布局
    ============================================ */
@@ -55,17 +70,17 @@
 @media (min-width: 768px) {
     /* 桌面端 editable-input 样式 */
     .editable-input {
-        font-size: 12px;
-        line-height: 1.75rem; /* leading-7 */
-        padding: 12px;
+        font-size: 18px;
+        line-height: 1.7;
+        padding: 20px 52px 16px 22px;
         color: inherit;
         -webkit-text-fill-color: inherit;
     }
     
     /* 桌面端深色模式 */
     .editable-input-dark {
-        color: #a1a1aa; /* text-zinc-200 的实际值 */
-        -webkit-text-fill-color: #a1a1aa;
+        color: #f4f4f5;
+        -webkit-text-fill-color: #f4f4f5;
     }
     
     /* 桌面端浅色模式 */
@@ -89,9 +104,9 @@
     
     /* 桌面端 contenteditable */
     [contenteditable="true"] {
-        font-size: 12px;
-        line-height: 1.75rem;
-        padding: 12px;
+        font-size: 14px;
+        line-height: 1.65;
+        padding: 14px 44px 10px 16px;
     }
 }
 
@@ -260,7 +275,8 @@
     align-items: center !important;
     justify-content: center !important;
     vertical-align: middle !important;
-    transform: translateY(-1px) !important;
+    line-height: 1 !important;
+    transform: translateY(-0.08em) !important;
     -webkit-user-modify: read-only !important;
 }
 

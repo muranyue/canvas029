@@ -74,7 +74,7 @@ export const MediaStack: React.FC<MediaStackProps> = ({
                     return (
                       <div 
                           key={entry.displaySrc + index} 
-                          className={`relative h-full rounded-xl border ${isDark ? 'border-zinc-800 bg-black' : 'border-gray-200 bg-white'} overflow-hidden shadow-2xl flex-shrink-0 group/card ${isMain ? 'ring-2 ring-cyan-500/50' : ''}`}
+                          className={`relative h-full rounded-xl border ${isDark ? 'border-zinc-800 bg-black' : 'border-gray-200 bg-white'} overflow-hidden shadow-2xl flex-shrink-0 group/card ${isMain ? 'ring-2 ring-lime-500/50' : ''}`}
                           style={{ width: data.width }}
                       >
                            {type === 'image' ? (
@@ -86,7 +86,7 @@ export const MediaStack: React.FC<MediaStackProps> = ({
                            <div className="absolute bottom-2 right-2 flex items-center gap-1.5 z-20 pointer-events-auto">
                                {!isMain && (
                                    <button className="h-6 px-2 bg-black/40 hover:bg-black/60 backdrop-blur-md border border-white/10 rounded-md text-[9px] font-bold text-white transition-colors flex items-center gap-1 shadow-sm" onClick={(e) => { e.stopPropagation(); const update = type === 'image' ? { imageSrc: entry.displaySrc, originalImageSrc: entry.originalSrc } : { videoSrc: entry.displaySrc }; updateData(data.id, { ...update, isStackOpen: false }); }}>
-                                       <Icons.Check size={10} className="text-cyan-400" /><span>Main</span>
+                                       <Icons.Check size={10} className="text-lime-400" /><span>Main</span>
                                    </button>
                                )}
                                <button className="w-6 h-6 flex items-center justify-center bg-black/40 hover:bg-black/60 backdrop-blur-md border border-white/10 rounded-md text-white transition-colors shadow-sm" onClick={(e) => { e.stopPropagation(); onMaximize?.(data.id, { url: type === 'image' ? entry.originalSrc : entry.displaySrc, type }); }}><Icons.Maximize2 size={12}/></button>
@@ -119,7 +119,7 @@ export const MediaStack: React.FC<MediaStackProps> = ({
            )}
            {showBadge && (
                <div className="absolute top-2 right-2 bg-black/30 backdrop-blur-md hover:bg-black/50 text-white text-[10px] px-2 py-1 rounded-full flex items-center gap-1 border border-white/10 z-30 pointer-events-auto cursor-pointer select-none shadow-lg transition-colors group/badge" onClick={(e) => { e.stopPropagation(); updateData(data.id, { isStackOpen: true }); }} onTouchStart={(e) => e.stopPropagation()}>
-                   <Icons.Layers size={10} className="text-cyan-400"/>
+                   <Icons.Layers size={10} className="text-lime-400"/>
                   <span className="font-bold tabular-nums">{sortedArtifacts.length}</span>
                    <Icons.ChevronRight size={10} className="text-zinc-400 group-hover/badge:text-white" />
                </div>

@@ -21,7 +21,7 @@ const getProvider = (key: string, name: string): string => {
     if (lowerKey.includes('banana') || lowerKey.includes('gemini') || lowerKey.includes('veo') || lowerName.includes('veo') || lowerName.includes('gemini')) return 'Google Gemini';
     
     // ByteDance (formerly Jmeng) - Jmeng 4.5, 3.5, 4
-    if (lowerName.includes('jmeng') || lowerKey.includes('doubao') || lowerKey.includes('seedance') || lowerKey.includes('jimeng') || lowerKey.includes('即梦') || lowerName.includes('sd 2.0') || lowerKey.includes('sd 2.0')) return 'ByteDance';
+    if (lowerName.includes('jmeng') || lowerKey.includes('doubao') || lowerKey.includes('seedance') || lowerKey.includes('jimeng') || lowerKey.includes('即梦') || lowerName.includes('sd 2.') || lowerKey.includes('sd 2.')) return 'ByteDance';
     
     // Vidu - Vidu Q2 Pro, Turbo
     if (lowerName.includes('vidu') || lowerKey.includes('vidu') || lowerKey.includes('q2-')) return 'Vidu';
@@ -257,7 +257,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
     const borderMain = isDark ? 'border-zinc-800' : 'border-gray-100';
     
     const sidebarBg = isDark ? 'bg-[#18181b] border-zinc-800' : 'bg-white border-gray-100';
-    const sidebarItemActive = isDark ? 'bg-zinc-800/80 text-white border-l-2 border-cyan-400' : 'bg-cyan-50/50 text-cyan-700 border-l-2 border-cyan-500 font-semibold';
+    const sidebarItemActive = isDark ? 'bg-zinc-800/80 text-white border-l-2 border-lime-400' : 'bg-lime-50/50 text-lime-700 border-l-2 border-lime-500 font-semibold';
     const sidebarItemInactive = isDark ? 'text-gray-400 hover:bg-zinc-800/50 hover:text-gray-200 border-l-2 border-transparent' : 'text-gray-500 hover:bg-gray-50 hover:text-gray-900 border-l-2 border-transparent';
 
     const cardBg = isDark ? 'bg-[#1e1e20] border-zinc-700/50' : 'bg-white border-gray-100 shadow-sm';
@@ -298,7 +298,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                         <div className="relative">
                             <input 
                                 type="password" 
-                                className={`w-full px-3 py-2.5 rounded-lg text-sm outline-none border transition-all ${isDark ? 'bg-black/30 border-zinc-700 focus:border-cyan-500/50 text-white' : 'bg-gray-50 border-gray-200 focus:border-cyan-500 text-gray-900'}`}
+                                className={`w-full px-3 py-2.5 rounded-lg text-sm outline-none border transition-all ${isDark ? 'bg-black/30 border-zinc-700 focus:border-lime-500/50 text-white' : 'bg-gray-50 border-gray-200 focus:border-lime-500 text-gray-900'}`}
                                 value={config.key || ''} 
                                 onChange={(e) => updateConfig(editingModelKey, 'key', e.target.value)}
                                 placeholder="sk-..."
@@ -310,7 +310,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                         <label className={`text-[10px] font-bold uppercase tracking-wider ${textSub}`}>Base URL</label>
                         <input 
                             type="text" 
-                            className={`w-full px-3 py-2.5 rounded-lg text-sm outline-none border transition-all ${isDark ? 'bg-black/30 border-zinc-700 focus:border-cyan-500/50 text-white' : 'bg-gray-50 border-gray-200 focus:border-cyan-500 text-gray-900'}`}
+                            className={`w-full px-3 py-2.5 rounded-lg text-sm outline-none border transition-all ${isDark ? 'bg-black/30 border-zinc-700 focus:border-lime-500/50 text-white' : 'bg-gray-50 border-gray-200 focus:border-lime-500 text-gray-900'}`}
                             value={config.baseUrl || ''} 
                             onChange={(e) => updateConfig(editingModelKey, 'baseUrl', e.target.value)}
                             placeholder="https://api.example.com"
@@ -321,7 +321,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                         <label className={`text-[10px] font-bold uppercase tracking-wider ${textSub}`}>Model ID</label>
                         <input 
                             type="text" 
-                            className={`w-full px-3 py-2.5 rounded-lg text-sm outline-none border transition-all ${isDark ? 'bg-black/30 border-zinc-700 focus:border-cyan-500/50 text-white' : 'bg-gray-50 border-gray-200 focus:border-cyan-500 text-gray-900'}`}
+                            className={`w-full px-3 py-2.5 rounded-lg text-sm outline-none border transition-all ${isDark ? 'bg-black/30 border-zinc-700 focus:border-lime-500/50 text-white' : 'bg-gray-50 border-gray-200 focus:border-lime-500 text-gray-900'}`}
                             value={config.modelId || ''} 
                             onChange={(e) => updateConfig(editingModelKey, 'modelId', e.target.value)}
                             placeholder={def.id}
@@ -332,7 +332,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                         <label className={`text-[10px] font-bold uppercase tracking-wider ${textSub}`}>Endpoint</label>
                         <input 
                             type="text" 
-                            className={`w-full px-3 py-2.5 rounded-lg text-sm outline-none border transition-all ${isDark ? 'bg-black/30 border-zinc-700 focus:border-cyan-500/50 text-white' : 'bg-gray-50 border-gray-200 focus:border-cyan-500 text-gray-900'}`}
+                            className={`w-full px-3 py-2.5 rounded-lg text-sm outline-none border transition-all ${isDark ? 'bg-black/30 border-zinc-700 focus:border-lime-500/50 text-white' : 'bg-gray-50 border-gray-200 focus:border-lime-500 text-gray-900'}`}
                             value={config.endpoint || ''} 
                             onChange={(e) => updateConfig(editingModelKey, 'endpoint', e.target.value)}
                         />
@@ -344,7 +344,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                 <label className={`text-[10px] font-bold uppercase tracking-wider ${textSub}`}>Query Endpoint</label>
                                 <input 
                                     type="text" 
-                                    className={`w-full px-3 py-2.5 rounded-lg text-sm outline-none border transition-all ${isDark ? 'bg-black/30 border-zinc-700 focus:border-cyan-500/50 text-white' : 'bg-gray-50 border-gray-200 focus:border-cyan-500 text-gray-900'}`}
+                                    className={`w-full px-3 py-2.5 rounded-lg text-sm outline-none border transition-all ${isDark ? 'bg-black/30 border-zinc-700 focus:border-lime-500/50 text-white' : 'bg-gray-50 border-gray-200 focus:border-lime-500 text-gray-900'}`}
                                     value={config.queryEndpoint || ''} 
                                     onChange={(e) => updateConfig(editingModelKey, 'queryEndpoint', e.target.value)}
                                     placeholder="/v1/video/query"
@@ -354,7 +354,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                 <label className={`text-[10px] font-bold uppercase tracking-wider ${textSub}`}>Download Endpoint</label>
                                 <input 
                                     type="text" 
-                                    className={`w-full px-3 py-2.5 rounded-lg text-sm outline-none border transition-all ${isDark ? 'bg-black/30 border-zinc-700 focus:border-cyan-500/50 text-white' : 'bg-gray-50 border-gray-200 focus:border-cyan-500 text-gray-900'}`}
+                                    className={`w-full px-3 py-2.5 rounded-lg text-sm outline-none border transition-all ${isDark ? 'bg-black/30 border-zinc-700 focus:border-lime-500/50 text-white' : 'bg-gray-50 border-gray-200 focus:border-lime-500 text-gray-900'}`}
                                     value={config.downloadEndpoint || ''} 
                                     onChange={(e) => updateConfig(editingModelKey, 'downloadEndpoint', e.target.value)}
                                     placeholder="/v1/files/retrieve"
@@ -366,7 +366,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
 
                  <div className="pt-4 flex justify-end gap-2">
                      <button onClick={() => setEditingModelKey(null)} className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors ${isDark ? 'hover:bg-white/5 text-gray-400' : 'hover:bg-gray-100 text-gray-600'}`}>Cancel</button>
-                     <button onClick={() => handleSave(editingModelKey)} className="px-6 py-2 rounded-lg text-xs font-bold bg-cyan-500 hover:bg-cyan-400 text-white shadow-lg shadow-cyan-500/20">Save Configuration</button>
+                     <button onClick={() => handleSave(editingModelKey)} className="px-6 py-2 rounded-lg text-xs font-bold bg-lime-500 hover:bg-lime-400 text-zinc-950 shadow-lg shadow-lime-500/20">Save Configuration</button>
                  </div>
             </div>
         );
@@ -388,7 +388,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                 </div>
                 <div className="flex gap-3 mt-8">
                     <button onClick={() => { setIsCreating(false); setNewModelType(null); }} className={`flex-1 py-2.5 rounded-lg text-xs font-bold ${isDark ? 'bg-white/5 text-gray-400' : 'bg-gray-100 text-gray-600'}`}>Cancel</button>
-                    <button onClick={confirmCreation} disabled={!newModelName || !newModelId} className="flex-1 py-2.5 rounded-lg text-xs font-bold bg-cyan-500 text-white">Create</button>
+                    <button onClick={confirmCreation} disabled={!newModelName || !newModelId} className="flex-1 py-2.5 rounded-lg text-xs font-bold bg-lime-500 text-zinc-950">Create</button>
                 </div>
             </div>
         </div>
@@ -404,7 +404,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                 <div className={`w-full md:w-64 flex flex-col border-b md:border-b-0 md:border-r ${sidebarBg} max-h-[35vh] md:max-h-full`}>
                     <div className="p-4 md:p-6 pb-2 md:pb-4 border-b border-dashed border-gray-500/10 flex justify-between items-center md:block">
                         <div className={`flex items-center gap-3`}>
-                            <div className="p-2 bg-cyan-500 rounded-lg shadow-lg shadow-cyan-500/20"><Icons.Settings size={18} className="text-white"/></div>
+                            <div className="p-2 bg-lime-500 rounded-lg shadow-lg shadow-lime-500/20"><Icons.Settings size={18} className="text-zinc-950"/></div>
                             <h2 className={`font-bold text-base ${textMain}`}>API Manager</h2>
                         </div>
                         {/* Mobile close button for convenience */}
@@ -432,7 +432,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                             size={14}
                                             fallbackIcon={providerFallbackIcon}
                                             whiteOnDark={isDark}
-                                            className={isActive ? 'text-cyan-600 dark:text-cyan-400' : isDark ? 'text-zinc-500' : 'text-gray-400'}
+                                            className={isActive ? 'text-lime-600 dark:text-lime-400' : isDark ? 'text-zinc-500' : 'text-gray-400'}
                                         />
                                         <span className="font-medium">{provider}</span>
                                     </div>
@@ -498,7 +498,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                                 <div 
                                                     key={key} 
                                                     onClick={() => setEditingModelKey(key)}
-                                                    className={`relative p-5 rounded-xl border cursor-pointer transition-all duration-200 hover:translate-y-[-2px] hover:shadow-md group flex flex-col justify-between min-h-[120px] md:min-h-[140px] ${cardBg} ${isDark ? 'hover:border-zinc-600' : 'hover:border-cyan-200'}`}
+                                                    className={`relative p-5 rounded-xl border cursor-pointer transition-all duration-200 hover:translate-y-[-2px] hover:shadow-md group flex flex-col justify-between min-h-[120px] md:min-h-[140px] ${cardBg} ${isDark ? 'hover:border-zinc-600' : 'hover:border-lime-200'}`}
                                                 >
                                                     <div className="flex justify-between items-start mb-3">
                                                         <span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded border uppercase tracking-wider ${isVideo ? badgeVideo : badgeImage}`}>

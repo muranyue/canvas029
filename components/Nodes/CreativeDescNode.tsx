@@ -26,7 +26,7 @@ export const CreativeDescNode: React.FC<CreativeDescNodeProps> = ({
     const containerBg = isDark ? 'bg-[#18181B]' : 'bg-white';
     const overlayToolbarBg = isDark ? 'bg-black/50 border-white/5 text-gray-400' : 'bg-white/50 border-black/5 text-gray-600';
     const containerBorder = selected 
-        ? 'border-cyan-500 shadow-[0_0_0_1px_rgba(6,182,212,1)]' 
+        ? 'border-lime-500 shadow-[0_0_0_1px_rgba(132,204,22,1)]' 
         : (isDark ? 'border-zinc-800' : 'border-gray-200');
     const controlPanelBg = isDark ? 'bg-[#18181B] border-zinc-700/80' : 'bg-white border-gray-200';
     const inputBg = isDark ? 'bg-zinc-900/50 hover:bg-zinc-900 border-transparent focus:border-zinc-700/50 text-zinc-200 placeholder-zinc-600' : 'bg-gray-50 hover:bg-gray-100 border-gray-200 focus:border-gray-300 text-gray-900 placeholder-gray-400';
@@ -81,7 +81,7 @@ export const CreativeDescNode: React.FC<CreativeDescNodeProps> = ({
               </div>
           </div>
           <div className={`w-full h-full border rounded-xl p-4 flex flex-col shadow-xl ${containerBg} ${containerBorder}`}>
-              <div className={`flex items-center gap-2 text-xs mb-3 ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}><div className="p-1.5 bg-cyan-500/10 rounded-md"><Icons.Wand2 size={14} className="text-cyan-400"/></div><span className="uppercase font-bold tracking-wider text-[10px]">Creative Assistant</span></div>
+              <div className={`flex items-center gap-2 text-xs mb-3 ${isDark ? 'text-zinc-400' : 'text-gray-500'}`}><div className="p-1.5 bg-lime-500/10 rounded-md"><Icons.Wand2 size={14} className="text-lime-400"/></div><span className="uppercase font-bold tracking-wider text-[10px]">Creative Assistant</span></div>
               <textarea 
                   className={`w-full flex-1 border rounded-lg p-3 text-[10px] leading-relaxed resize-none focus:outline-none transition-colors no-scrollbar ${inputBg}`} 
                   placeholder="Enter your initial idea here..." 
@@ -101,7 +101,7 @@ export const CreativeDescNode: React.FC<CreativeDescNodeProps> = ({
                   data-interactive="true"
                   style={{ WebkitUserSelect: 'text', userSelect: 'text' }}
               />
-              <button onClick={triggerGenerate} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); triggerGenerate(); }} className="mt-3 w-full bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 text-xs font-bold py-2 rounded-lg flex items-center justify-center gap-2 border border-cyan-500/20 transition-all" data-interactive="true">
+              <button onClick={triggerGenerate} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); triggerGenerate(); }} className="mt-3 w-full bg-lime-500/10 hover:bg-lime-500/20 text-lime-400 text-xs font-bold py-2 rounded-lg flex items-center justify-center gap-2 border border-lime-500/20 transition-all" data-interactive="true">
                   {data.isLoading ? <Icons.Loader2 className="animate-spin" size={12}/> : 'Optimize Prompt'}
               </button>
               {data.optimizedPrompt && isSelectedAndStable && showControls && (

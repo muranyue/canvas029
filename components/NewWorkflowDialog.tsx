@@ -19,7 +19,7 @@ export const NewWorkflowDialog: React.FC<NewWorkflowDialogProps> = ({ isDark, on
             >
                 <div>
                     <h3 className="text-lg font-bold flex items-center gap-2">
-                        <Icons.FilePlus size={20} className="text-cyan-500" />Create New Workflow
+                        <Icons.FilePlus size={20} className="text-lime-500" />Create New Workflow
                     </h3>
                     <p className={`text-xs mt-2 leading-relaxed ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
                         Do you want to save your current workflow before creating a new one? <br />Any unsaved changes will be permanently lost.
@@ -39,7 +39,7 @@ export const NewWorkflowDialog: React.FC<NewWorkflowDialogProps> = ({ isDark, on
                     <button
                         type="button"
                         onClick={() => onConfirmNew(true)}
-                        className={`px-4 py-2 rounded-lg text-xs font-bold text-white transition-colors shadow-lg shadow-cyan-500/20 flex items-center gap-1.5 ${isDark ? 'bg-cyan-600 hover:bg-cyan-500' : 'bg-cyan-500 hover:bg-cyan-400'}`}
+                        className="px-4 py-2 rounded-lg text-xs font-bold text-zinc-950 transition-colors shadow-lg shadow-lime-500/20 flex items-center gap-1.5 bg-lime-500 hover:bg-lime-400"
                     ><Icons.Save size={14} />Save & New</button>
                 </div>
             </div>

@@ -241,7 +241,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({ source, isDark, 
                         />
                         {crop && crop.width > 0 && crop.height > 0 && (
                             <div
-                                className="absolute cursor-move border-2 border-cyan-400 bg-transparent shadow-[0_0_0_9999px_rgba(0,0,0,0.55)]"
+                                className="absolute cursor-move border-2 border-lime-400 bg-transparent shadow-[0_0_0_9999px_rgba(0,0,0,0.55)]"
                                 style={frameStyle}
                                 onPointerDown={handleCropPointerDown}
                                 data-crop-control="true"
@@ -249,7 +249,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({ source, isDark, 
                                 {(['nw', 'ne', 'sw', 'se'] as const).map((handle) => (
                                     <span
                                         key={handle}
-                                        className={`absolute h-3 w-3 rounded-sm border-2 border-white bg-cyan-400 shadow ${handle.includes('n') ? '-top-1.5' : '-bottom-1.5'} ${handle.includes('w') ? '-left-1.5' : '-right-1.5'} ${handle === 'nw' || handle === 'se' ? 'cursor-nwse-resize' : 'cursor-nesw-resize'}`}
+                                        className={`absolute h-3 w-3 rounded-sm border-2 border-white bg-lime-400 shadow ${handle.includes('n') ? '-top-1.5' : '-bottom-1.5'} ${handle.includes('w') ? '-left-1.5' : '-right-1.5'} ${handle === 'nw' || handle === 'se' ? 'cursor-nwse-resize' : 'cursor-nesw-resize'}`}
                                         data-crop-control="true"
                                         data-crop-handle={handle}
                                         onPointerDown={handleCropPointerDown}
@@ -265,7 +265,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({ source, isDark, 
                     <span className={`text-[11px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>{naturalSize.width && naturalSize.height ? `Output: ${Math.round((crop?.width || 0) / displaySize.width * naturalSize.width)} x ${Math.round((crop?.height || 0) / displaySize.height * naturalSize.height)} px` : 'Loading image...'}</span>
                     <div className="flex gap-2">
                         <button className={`rounded-lg border px-4 py-2 text-xs font-medium ${isDark ? 'border-zinc-700 text-zinc-300 hover:bg-zinc-800' : 'border-gray-200 text-gray-700 hover:bg-gray-100'}`} onClick={onCancel} disabled={isConfirming} data-interactive="true">Cancel</button>
-                        <button className="rounded-lg bg-cyan-600 px-4 py-2 text-xs font-semibold text-white hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-50" onClick={handleConfirm} disabled={isConfirming || !crop || !naturalSize.width} data-interactive="true">{isConfirming ? 'Creating...' : 'Create Cropped Image'}</button>
+                        <button className="rounded-lg bg-lime-600 px-4 py-2 text-xs font-semibold text-white hover:bg-lime-500 disabled:cursor-not-allowed disabled:opacity-50" onClick={handleConfirm} disabled={isConfirming || !crop || !naturalSize.width} data-interactive="true">{isConfirming ? 'Creating...' : 'Create Cropped Image'}</button>
                     </div>
                 </div>
             </div>

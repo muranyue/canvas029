@@ -21,7 +21,7 @@ export const QuickConnectSuggestions: React.FC<QuickConnectSuggestionsProps> = (
             {suggestedNodes.map(node => (
                 <button
                     key={node.id}
-                    className={`flex items-center gap-2 px-2 py-1.5 rounded text-left text-xs transition-colors ${isDark ? 'hover:bg-zinc-800 text-gray-300 hover:text-cyan-400' : 'hover:bg-gray-100 text-gray-700 hover:text-cyan-600'}`}
+                    className={`flex items-center gap-2 px-2 py-1.5 rounded text-left text-xs transition-colors ${isDark ? 'hover:bg-zinc-800 text-gray-300 hover:text-lime-400' : 'hover:bg-gray-100 text-gray-700 hover:text-lime-600'}`}
                     onClick={(e) => { e.stopPropagation(); onConnect(node.id); }}
                 >
                     {node.type === NodeType.TEXT_TO_VIDEO ? <Icons.Video size={12} /> : <Icons.Image size={12} />}

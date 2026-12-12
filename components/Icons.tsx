@@ -5,8 +5,8 @@ import {
   Trash2, Copy, Scissors, Download, Maximize2, X, Loader2, MousePointer2, Upload,
   FilePlus, FolderOpen, Save, Album, Key, Sliders, Database, ChevronRight, ChevronLeft,
   Film, Link, Crop, Camera, ScanFace, Monitor, Layers, Wand2, Check,
-  BookOpen, ArrowRightLeft, Scan, User, Clapperboard, Play, Pause, Sparkles,
-  Sun, Moon, Globe, Cpu, Zap, LayoutGrid, Search, Map, Music2, AudioLines
+  BookOpen, ArrowRightLeft, ArrowUp, Scan, User, Clapperboard, Play, Pause, Sparkles,
+  Sun, Moon, Globe, Cpu, Zap, LayoutGrid, Search, Map, Music2, AudioLines, Eye
 } from 'lucide-react';
 
 export const Icons = {
@@ -14,6 +14,6 @@ export const Icons = {
   Trash2, Copy, Scissors, Download, Maximize2, X, Loader2, MousePointer2, Upload,
   FilePlus, FolderOpen, Save, Album, Key, Sliders, Database, ChevronRight, ChevronLeft,
   Film, Link, Crop, Camera, ScanFace, Monitor, Layers, Wand2, Check,
-  BookOpen, ArrowRightLeft, Scan, User, Clapperboard, Play, Pause, Sparkles,
-  Sun, Moon, Globe, Cpu, Zap, LayoutGrid, Search, Map, Music2, AudioLines
+  BookOpen, ArrowRightLeft, ArrowUp, Scan, User, Clapperboard, Play, Pause, Sparkles,
+  Sun, Moon, Globe, Cpu, Zap, LayoutGrid, Search, Map, Music2, AudioLines, Eye
 };
