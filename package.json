@@ -3,11 +3,17 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "bin": {
+    "canvas029": "./local-bridge/cli.mjs",
+    "canvas029-mcp": "./local-bridge/mcp.mjs"
+  },
   "scripts": {
     "dev": "vite",
     "dev:temp-log": "./scripts/dev-temp-log.sh",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "cli": "node ./local-bridge/cli.mjs",
+    "mcp": "node ./local-bridge/mcp.mjs"
   },
   "dependencies": {
     "@google/genai": "^1.37.0",

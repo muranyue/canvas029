@@ -86,3 +86,19 @@ export interface Point {
   x: number;
   y: number;
 }
+
+export interface ProjectMeta {
+  id: string;
+  name: string;
+  description?: string;
+  createdAt: number;
+  updatedAt: number;
+  pinned?: boolean;
+  nodeCount: number;
+  imageCount: number;
+  videoCount: number;
+  audioCount: number;
+  coverThumb?: string;
+  coverType?: 'image' | 'video';
+  coverCustom?: boolean;
+}

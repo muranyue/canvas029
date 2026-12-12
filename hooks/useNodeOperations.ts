@@ -5,6 +5,7 @@ import { reportLocalDevFailure, normalizeErrorForLocalLog } from '../services/lo
 import { extractAudioWaveform } from '../services/audioWaveform';
 import { isTemporaryAudioUrlUsable, uploadAudioToTmpFiles } from '../services/tmpFilesAudio';
 import { isSupportedCanvasAudioFile } from '../services/mode/video/sd2Assets';
+import { findNonOverlappingPosition } from '../services/canvasLayout';
 
 const DEFAULT_NODE_WIDTH = 320;
 const DEFAULT_NODE_HEIGHT = 240;
@@ -183,7 +184,13 @@ export const useNodeOperations = ({
     const nodesRef = useRef(nodes);
     nodesRef.current = nodes;
 
-    const addNode = useCallback((type: NodeType, x?: number, y?: number, dataOverride?: Partial<NodeData>) => {
+    const addNode = useCallback((
+        type: NodeType,
+        x?: number,
+        y?: number,
+        dataOverride?: Partial<NodeData>,
+        options?: { allowOverlap?: boolean }
+    ) => {
         markInteractionActivity();
 
         if (selectNodeRafRef.current !== null) {
@@ -220,14 +227,20 @@ export const useNodeOperations = ({
             if (!dataOverride?.height) h = 400;
         }
         
+        const placed = findNonOverlappingPosition(
+            nodesRef.current,
+            { x, y, width: w, height: h, type },
+            { allowOverlap: options?.allowOverlap },
+        );
+
         const fallbackDisplayImage = dataOverride?.imageSrc || dataOverride?.originalImageSrc;
         const fallbackOriginalImage = dataOverride?.originalImageSrc || dataOverride?.imageSrc;
 
         const newNode: NodeData = {
             id: generateId(),
             type,
-            x,
-            y,
+            x: placed.x,
+            y: placed.y,
             width: w,
             height: h, 
             title: dataOverride?.title || (type === NodeType.TEXT_TO_IMAGE ? 'Text to Image' :
@@ -258,6 +271,7 @@ export const useNodeOperations = ({
             outputOriginalArtifacts: dataOverride?.outputOriginalArtifacts || (fallbackOriginalImage ? [fallbackOriginalImage] : undefined),
         };
         
+        nodesRef.current = [...nodesRef.current, newNode];
         setNodes(prev => [...prev, newNode]);
         selectNodeRafRef.current = window.requestAnimationFrame(() => {
             selectNodeRafRef.current = null;
@@ -266,7 +280,12 @@ export const useNodeOperations = ({
         return newNode;
     }, [containerRef, markInteractionActivity, screenToWorld, setNodes, setSelectedNodeIds]);
 
-    const addAudioNodeFromFile = useCallback(async (file: File, x?: number, y?: number): Promise<NodeData | null> => {
+    const addAudioNodeFromFile = useCallback(async (
+        file: File,
+        x?: number,
+        y?: number,
+        options?: { allowOverlap?: boolean }
+    ): Promise<NodeData | null> => {
         if (!isSupportedCanvasAudioFile(file)) return null;
 
         const node = addNode(NodeType.AUDIO, x, y, {
@@ -278,7 +297,7 @@ export const useNodeOperations = ({
             audioUrlExpiresAt: undefined,
             isUploadingAudio: false,
             audioUploadError: undefined,
-        });
+        }, options);
 
         void extractAudioWaveform(file)
             .then(audioWaveform => updateNodeData(node.id, { audioWaveform }))
@@ -357,11 +376,21 @@ export const useNodeOperations = ({
         }));
     }, [updateNodeData]);
 
-    const handleGenerate = useCallback(async (nodeId: string, immediateOverrides?: Partial<NodeData>) => {
-        if (generatingNodeIdsRef.current.has(nodeId)) return;
+    const handleGenerate = useCallback(async (
+        nodeId: string,
+        immediateOverrides?: Partial<NodeData>,
+        options?: { silent?: boolean; throwOnError?: boolean }
+    ): Promise<{ nodeId: string; results?: string[]; optimizedPrompt?: string } | undefined> => {
+        if (generatingNodeIdsRef.current.has(nodeId)) {
+            if (options?.throwOnError) throw new Error(`Node ${nodeId} is already generating.`);
+            return;
+        }
 
         const node = nodesRef.current.find(n => n.id === nodeId);
-        if (!node) return;
+        if (!node) {
+            if (options?.throwOnError) throw new Error(`Node not found: ${nodeId}`);
+            return;
+        }
 
         const effectiveNode: NodeData = { ...node, ...(immediateOverrides || {}) };
 
@@ -380,6 +409,7 @@ export const useNodeOperations = ({
             if (effectiveNode.type === NodeType.CREATIVE_DESC) {
                 const res = await generateCreativeDescription(effectiveNode.prompt || '', effectiveNode.model === 'TEXT_TO_VIDEO' ? 'VIDEO' : 'IMAGE');
                 updateNodeData(nodeId, { optimizedPrompt: res, isLoading: false });
+                return { nodeId, optimizedPrompt: res };
             } else {
                 let results: string[] = [];
                 if (effectiveNode.type === NodeType.TEXT_TO_IMAGE) {
@@ -445,6 +475,7 @@ export const useNodeOperations = ({
                             return { ...existingNode, ...updates };
                         }));
                     }
+                    return { nodeId, results };
                 } else {
                     throw new Error("No results returned");
                 }
@@ -468,8 +499,13 @@ export const useNodeOperations = ({
                 sd2CreateUrl: (e as any)?.sd2CreateUrl,
                 error: normalizeErrorForLocalLog(e),
             });
-            alert(`Generation Failed: ${errorMessage}`);
+            if (!options?.silent) {
+                alert(`Generation Failed: ${errorMessage}`);
+            }
             updateNodeData(nodeId, { isLoading: false });
+            if (options?.throwOnError) {
+                throw new Error(errorMessage);
+            }
         } finally {
             generatingNodeIdsRef.current.delete(nodeId);
         }

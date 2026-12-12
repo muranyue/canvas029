@@ -11,6 +11,7 @@ import { LocalEditableTitle, LocalMediaStack, LoadingOverlay } from './Shared/Lo
 import { ModelPickerPopover } from './Shared/ModelPickerPopover';
 import { VideoParamsPopover, BatchCountPopover, ReferenceInputStrip } from './Shared/NodeParamPopover';
 import { RichPromptEditor, type RichPromptEditorHandle } from './Shared/RichPromptEditor';
+import { useAnimatedRatioResize, RatioMorphOverlay } from './Shared/useAnimatedRatioResize';
 
 const videoToolbarItems = [
     { id: 'plot', label: 'Plot', icon: Icons.BookOpen },
@@ -198,33 +199,21 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
         window.setTimeout(() => onGenerate(data.id, generationOverrides), 0);
     }, [commitPromptToNode, data.id, data.isLoading, isConfigured, onGenerate]);
 
+    const {
+        animateToRatio,
+        isMorphingRatio,
+        morphBadgeRatio,
+        isBadgeVisible,
+    } = useAnimatedRatioResize({
+        x: data.x,
+        y: data.y,
+        width: data.width,
+        height: data.height,
+        applyUpdates: applyImmediateNodeUpdates,
+    });
+
     const handleRatioChange = (ratio: string) => {
-        if (!ratio.includes(':')) {
-            applyImmediateNodeUpdates({ aspectRatio: ratio });
-            return;
-        }
-
-        const currentShort = Math.min(data.width, data.height);
-        const baseSize = Math.max(currentShort, 400); // Preserve current scale, min 400px
-
-        const [wStr, hStr] = ratio.split(':');
-        const wR = parseFloat(wStr);
-        const hR = parseFloat(hStr);
-        if (!Number.isFinite(wR) || !Number.isFinite(hR) || hR <= 0) {
-            applyImmediateNodeUpdates({ aspectRatio: ratio });
-            return;
-        }
-        const r = wR / hR;
-
-        let newW, newH;
-        if (r >= 1) {
-            newH = baseSize;
-            newW = baseSize * r;
-        } else {
-            newW = baseSize;
-            newH = baseSize / r;
-        }
-        applyImmediateNodeUpdates({ aspectRatio: ratio, width: Math.round(newW), height: Math.round(newH) });
+        animateToRatio(ratio);
     };
     
     const insertImageToken = (index: number) => {
@@ -401,6 +390,7 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
                     <span className="text-[10px] uppercase tracking-wider font-bold opacity-40">TEXT TO VIDEO</span>
                 </div>
             )}
+            <RatioMorphOverlay ratio={morphBadgeRatio} isMorphing={isMorphingRatio} isVisible={isBadgeVisible} isDark={isDark} />
             {data.isLoading && <LoadingOverlay />}
         </div>
 

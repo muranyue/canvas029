@@ -3,6 +3,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import { createCanvasBridgePlugin } from './local-bridge/viteBridgePlugin';
 
 const TMPFILES_HOST = 'tmpfiles.org';
 const execFileAsync = promisify(execFile);
@@ -146,7 +147,7 @@ export default defineConfig(({ mode }) => {
           }
         }
       },
-      plugins: [react(), localTestLogPlugin, tmpFilesResolverPlugin],
+      plugins: [react(), localTestLogPlugin, tmpFilesResolverPlugin, createCanvasBridgePlugin()],
       define: {
         'process.env.API_KEY': JSON.stringify(env.GEMINI_API_KEY),
         'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY)

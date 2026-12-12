@@ -63,7 +63,7 @@ const AspectRatioIcon = ({ ratio, isDark, className }: { ratio: string, isDark: 
         <div className={`flex items-center justify-center w-4 h-4`}>
             <div 
                 style={{ width: w, height: h }} 
-                className={`border-[1.5px] rounded-sm transition-colors ${className || defaultClass}`}
+                className={`border-[1.5px] rounded-sm transition-all duration-200 ease-out ${className || defaultClass}`}
             ></div>
         </div>
     );

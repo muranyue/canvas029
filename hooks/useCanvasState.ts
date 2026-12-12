@@ -1,37 +1,18 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { NodeData, Connection, CanvasTransform, Point, DragMode } from '../types';
+import { NodeData, Connection, CanvasTransform, Point, DragMode, ProjectMeta } from '../types';
+import {
+    PersistedCanvasSnapshot,
+    NodeMedia,
+    isInlineMediaUrl,
+    isSameMediaMap,
+    buildMediaMap,
+    normalizeNodesForLoad,
+    loadState,
+    loadProjectSnapshot,
+    saveProjectSnapshot,
+    syncProjectMetaFromSnapshot,
+} from '../services/projectStorage';
 
-interface PersistedCanvasSnapshot {
-    nodes: NodeData[];
-    connections: Connection[];
-    transform: CanvasTransform;
-    canvasBg: string;
-    deletedNodes: NodeData[];
-    updatedAt: number;
-}
-
-const CANVAS_DB_NAME = 'canvas_state_db';
-const CANVAS_DB_VERSION = 1;
-const CANVAS_STORE_NAME = 'snapshots';
-// Legacy single-record key: one blob holding the graph *and* every base64 media string.
-// Still read on load so existing canvases migrate, but no longer written.
-const CANVAS_SNAPSHOT_KEY = 'latest';
-// The graph (positions, sizes, options, connections) with media stripped out. Small, and
-// rewritten on every edit.
-const CANVAS_GRAPH_KEY = 'latest_graph';
-// nodeId -> media fields. Large, but only rewritten when media actually changes.
-const CANVAS_MEDIA_KEY = 'latest_media';
-const CANVAS_UPDATED_AT_KEY = 'canvas_state_updated_at';
-
-// Media lives in node state as base64 `data:` URLs, so an IndexedDB write that carries it
-// structured-clones tens of megabytes on the main thread. Measured at ~31ms for a 23MB
-// canvas — two dropped frames, fired after every drag and every option change, which is
-// exactly when the next interaction lands. Splitting media into its own record means moving
-// a node or changing a model rewrites only the small graph record; the media record is
-// rewritten solely when an image/video is actually added, replaced, or removed.
-const MEDIA_FIELDS = ['imageSrc', 'originalImageSrc', 'videoSrc', 'audioSrc', 'audioFile', 'outputArtifacts', 'outputOriginalArtifacts'] as const;
-type MediaField = typeof MEDIA_FIELDS[number];
-type NodeMedia = Partial<Pick<NodeData, MediaField>>;
 // Keep at least one off-screen node range preloaded, regardless of zoom level.
 const VIEWPORT_CULL_BUFFER_PX = 240;
 const MIN_PRELOAD_NODE_BUFFER_WORLD = 900;
@@ -60,76 +41,6 @@ interface ConnectionSpatialIndexData {
     geometryById: Map<string, SpatialBounds>;
 }
 
-let canvasDbPromise: Promise<IDBDatabase | null> | null = null;
-// Null until the first open attempt settles. Persist decisions consult this to know whether
-// IndexedDB can be trusted to hold the full-fidelity snapshot; it is always resolved before
-// any persist runs, since persisting is gated on hydration having completed.
-let canvasDbAvailable: boolean | null = null;
-
-// Helper to load state safely
-const loadState = <T,>(key: string, fallback: T): T => {
-    try {
-        const item = localStorage.getItem(key);
-        return item ? JSON.parse(item) : fallback;
-    } catch (e) {
-        console.warn(`Failed to load ${key} from storage`, e);
-        return fallback;
-    }
-};
-
-// Pull the media fields off a node, returning the lightweight node plus its media (or null
-// when the node carries none). Field values are reused by reference, never copied.
-const splitNodeMedia = (node: NodeData): { light: NodeData; media: NodeMedia | null } => {
-    let media: NodeMedia | null = null;
-    let light: NodeData = node;
-
-    for (const field of MEDIA_FIELDS) {
-        if (node[field] === undefined) continue;
-        if (!media) {
-            media = {};
-            light = { ...node };
-        }
-        (media as any)[field] = node[field];
-        delete (light as any)[field];
-    }
-
-    return { light, media };
-};
-
-const mergeNodeMedia = (node: NodeData, media?: NodeMedia | null): NodeData =>
-    media ? { ...node, ...media } : node;
-
-// Media values keep their identity while unrelated fields change (updateNodeData spreads the
-// previous node, so untouched strings/arrays stay reference-equal), which makes a shallow
-// per-field reference scan a reliable and cheap "did media change" test.
-const isSameMediaMap = (a: Record<string, NodeMedia> | null, b: Record<string, NodeMedia>): boolean => {
-    if (!a) return false;
-    const aKeys = Object.keys(a);
-    if (aKeys.length !== Object.keys(b).length) return false;
-    for (const id of aKeys) {
-        const prev = a[id];
-        const next = b[id];
-        if (!next) return false;
-        for (const field of MEDIA_FIELDS) {
-            if (prev[field] !== next[field]) return false;
-        }
-    }
-    return true;
-};
-
-const buildMediaMap = (...nodeLists: NodeData[][]): Record<string, NodeMedia> => {
-    const map: Record<string, NodeMedia> = {};
-    for (const list of nodeLists) {
-        for (const node of list) {
-            const { media } = splitNodeMedia(node);
-            if (media) map[node.id] = media;
-        }
-    }
-    return map;
-};
-
-const isBlobUrl = (url?: string): boolean => !!url && url.startsWith('blob:');
-const isInlineMediaUrl = (url?: string): boolean => !!url && (url.startsWith('data:') || url.startsWith('blob:'));
 const toCellKey = (x: number, y: number) => `${x},${y}`;
 const matchesNodeBounds = (bounds: SpatialBounds | undefined, node: NodeData) =>
     !!bounds &&
@@ -160,296 +71,25 @@ const matchesConnectionBounds = (bounds: SpatialBounds | undefined, source: Node
         bounds.bottom === Math.max(sy, ty);
 };
 
-const getCanvasDb = (): Promise<IDBDatabase | null> => {
-    if (typeof window === 'undefined' || !window.indexedDB) {
-        canvasDbAvailable = false;
-        return Promise.resolve(null);
-    }
+export interface UseCanvasStateOptions {
+    projectId: string;
+    initialIsDark: boolean;
+    onProjectMetaUpdated?: (meta: ProjectMeta) => void;
+}
 
-    if (!canvasDbPromise) {
-        canvasDbPromise = new Promise((resolve, reject) => {
-            const request = window.indexedDB.open(CANVAS_DB_NAME, CANVAS_DB_VERSION);
-
-            request.onupgradeneeded = () => {
-                const db = request.result;
-                if (!db.objectStoreNames.contains(CANVAS_STORE_NAME)) {
-                    db.createObjectStore(CANVAS_STORE_NAME);
-                }
-            };
-
-            request.onsuccess = () => {
-                canvasDbAvailable = true;
-                resolve(request.result);
-            };
-            request.onerror = () => reject(request.error || new Error('Failed to open canvas IndexedDB'));
-        }).catch((error) => {
-            canvasDbAvailable = false;
-            console.warn('IndexedDB unavailable, fallback to localStorage only.', error);
-            return null;
-        });
-    }
-
-    return canvasDbPromise;
-};
-
-// `media` is written only when it is supplied; passing null means "media is unchanged, leave
-// the existing record alone", which is the common case for drags and option edits.
-const saveSnapshotToIndexedDb = async (
-    snapshot: PersistedCanvasSnapshot,
-    media: Record<string, NodeMedia> | null,
-): Promise<void> => {
-    const db = await getCanvasDb();
-    if (!db) return;
-
-    const graphSnapshot: PersistedCanvasSnapshot = {
-        ...snapshot,
-        nodes: snapshot.nodes.map((node) => splitNodeMedia(node).light),
-        deletedNodes: snapshot.deletedNodes.map((node) => splitNodeMedia(node).light),
-    };
-
-    await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(CANVAS_STORE_NAME, 'readwrite');
-        const store = tx.objectStore(CANVAS_STORE_NAME);
-        store.put(graphSnapshot, CANVAS_GRAPH_KEY);
-        if (media) {
-            store.put(media, CANVAS_MEDIA_KEY);
-            // Once graph+media are both stored, the legacy combined record is redundant and
-            // would otherwise keep a stale multi-megabyte copy around forever.
-            store.delete(CANVAS_SNAPSHOT_KEY);
-        }
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
-        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
-    });
-};
-
-const loadSnapshotFromIndexedDb = async (): Promise<PersistedCanvasSnapshot | null> => {
-    const db = await getCanvasDb();
-    if (!db) return null;
-
-    return new Promise<PersistedCanvasSnapshot | null>((resolve, reject) => {
-        const tx = db.transaction(CANVAS_STORE_NAME, 'readonly');
-        const store = tx.objectStore(CANVAS_STORE_NAME);
-        const graphReq = store.get(CANVAS_GRAPH_KEY);
-        const mediaReq = store.get(CANVAS_MEDIA_KEY);
-        const legacyReq = store.get(CANVAS_SNAPSHOT_KEY);
-
-        tx.oncomplete = () => {
-            const graph = graphReq.result;
-            if (graph && typeof graph === 'object') {
-                const media = (mediaReq.result || {}) as Record<string, NodeMedia>;
-                const snapshot = graph as PersistedCanvasSnapshot;
-                resolve({
-                    ...snapshot,
-                    nodes: (snapshot.nodes || []).map((node) => mergeNodeMedia(node, media[node.id])),
-                    deletedNodes: (snapshot.deletedNodes || []).map((node) => mergeNodeMedia(node, media[node.id])),
-                });
-                return;
-            }
-
-            // Canvas saved before the split — read the legacy combined record as-is.
-            const legacy = legacyReq.result;
-            resolve(legacy && typeof legacy === 'object' ? (legacy as PersistedCanvasSnapshot) : null);
-        };
-        tx.onerror = () => reject(tx.error || new Error('IndexedDB read failed'));
-        tx.onabort = () => reject(tx.error || new Error('IndexedDB read aborted'));
-    });
-};
-
-const normalizeNodesForLoad = (nodes: NodeData[]): NodeData[] => {
-    // Reset isLoading to false for all nodes on page load
-    // Also clear blob URLs as they become invalid after page refresh
-    return nodes.map(node => {
-        const updates: Partial<NodeData> = { isLoading: false };
-        const hadBlobImageSrc = isBlobUrl(node.imageSrc);
-        const hadBlobOriginalImageSrc = isBlobUrl(node.originalImageSrc);
-        const hadBlobVideoSrc = isBlobUrl(node.videoSrc);
-        const hadBlobAudioSrc = isBlobUrl(node.audioSrc);
-        const isVideoNode = node.type === 'TEXT_TO_VIDEO';
-        const isAudioNode = node.type === 'AUDIO';
-        
-        // Check if imageSrc is a blob URL (invalid after refresh)
-        if (hadBlobImageSrc) {
-            updates.imageSrc = undefined;
-        }
-        if (hadBlobOriginalImageSrc) {
-            updates.originalImageSrc = undefined;
-        }
-        
-        // Check if videoSrc is a blob URL (invalid after refresh)
-        if (hadBlobVideoSrc) {
-            updates.videoSrc = undefined;
-        }
-        if (hadBlobAudioSrc) {
-            updates.audioSrc = undefined;
-        }
-        if (node.audioUrlExpiresAt && node.audioUrlExpiresAt <= Date.now()) {
-            updates.audioSrc = undefined;
-            updates.audioUrlExpiresAt = undefined;
-        }
-        
-        // Keep display/original artifact arrays aligned and remove invalid blob URLs
-        const displayArtifacts = node.outputArtifacts || [];
-        const originalArtifacts = node.outputOriginalArtifacts || [];
-        if (displayArtifacts.length > 0 || originalArtifacts.length > 0) {
-            const normalizedPairs: { display: string; original: string }[] = [];
-            const total = Math.max(displayArtifacts.length, originalArtifacts.length);
-            for (let i = 0; i < total; i++) {
-                const displayCandidate = displayArtifacts[i];
-                const originalCandidate = originalArtifacts[i];
-                if (!displayCandidate && !originalCandidate) continue;
-                const validDisplay = displayCandidate && !isBlobUrl(displayCandidate) ? displayCandidate : undefined;
-                const validOriginal = originalCandidate && !isBlobUrl(originalCandidate) ? originalCandidate : undefined;
-                if (!validDisplay && !validOriginal) continue;
-                const displayCanActAsOriginal = !!validDisplay && !isInlineMediaUrl(validDisplay);
-                normalizedPairs.push({
-                    display: validDisplay || validOriginal || '',
-                    original: validOriginal || (displayCanActAsOriginal ? validDisplay || '' : ''),
-                });
-            }
-
-            updates.outputArtifacts = normalizedPairs.map((pair) => pair.display);
-            if (!isVideoNode && !isAudioNode) {
-                updates.outputOriginalArtifacts = normalizedPairs.map((pair) => pair.original);
-            }
-
-            // Recover primary src when blob got invalidated or legacy data is missing fields
-            if (normalizedPairs.length > 0) {
-                if (isVideoNode) {
-                    if (hadBlobVideoSrc || !node.videoSrc) {
-                        updates.videoSrc = normalizedPairs[0].display;
-                    }
-                } else if (!isAudioNode) {
-                    if (hadBlobImageSrc || hadBlobOriginalImageSrc || !node.imageSrc || !node.originalImageSrc) {
-                        updates.imageSrc = normalizedPairs[0].display;
-                        updates.originalImageSrc = normalizedPairs[0].original;
-                    }
-                }
-            }
-        }
-
-        // Legacy compatibility for image nodes: keep both display/original available
-        if (!isVideoNode && !isAudioNode) {
-            const resolvedImageSrc = hadBlobImageSrc ? updates.imageSrc : (updates.imageSrc ?? node.imageSrc);
-            const resolvedOriginalSrc = hadBlobOriginalImageSrc
-                ? updates.originalImageSrc
-                : (updates.originalImageSrc ?? node.originalImageSrc ?? node.imageSrc);
-
-            if (!resolvedOriginalSrc && resolvedImageSrc && (!node.outputOriginalArtifacts || node.outputOriginalArtifacts.length === 0)) {
-                updates.originalImageSrc = resolvedImageSrc;
-            }
-            if (!resolvedImageSrc && resolvedOriginalSrc) {
-                updates.imageSrc = resolvedOriginalSrc;
-            }
-        }
-        
-        return { ...node, ...updates };
-    });
-};
-
-const stripHeavyMediaForFallback = (nodes: NodeData[]): NodeData[] => {
-    return nodes.map((node) => {
-        const nextNode: NodeData = { ...node };
-        const isVideoNode = nextNode.type === 'TEXT_TO_VIDEO';
-        const isAudioNode = nextNode.type === 'AUDIO';
-
-        if (isInlineMediaUrl(nextNode.imageSrc)) {
-            nextNode.imageSrc = undefined;
-        }
-        if (isInlineMediaUrl(nextNode.originalImageSrc)) {
-            nextNode.originalImageSrc = undefined;
-        }
-        if (isInlineMediaUrl(nextNode.videoSrc)) {
-            nextNode.videoSrc = undefined;
-        }
-        if (isInlineMediaUrl(nextNode.audioSrc)) {
-            nextNode.audioSrc = undefined;
-        }
-        if (nextNode.audioFile) {
-            nextNode.audioFile = undefined;
-        }
-
-        const displayArtifacts = nextNode.outputArtifacts || [];
-        const originalArtifacts = nextNode.outputOriginalArtifacts || [];
-        if (displayArtifacts.length > 0 || originalArtifacts.length > 0) {
-            const pairs: { display: string; original: string }[] = [];
-            const total = Math.max(displayArtifacts.length, originalArtifacts.length);
-            for (let i = 0; i < total; i++) {
-                const displayCandidate = displayArtifacts[i];
-                const originalCandidate = originalArtifacts[i];
-                if (!displayCandidate && !originalCandidate) continue;
-                const validDisplay = displayCandidate && !isInlineMediaUrl(displayCandidate) ? displayCandidate : undefined;
-                const validOriginal = originalCandidate && !isInlineMediaUrl(originalCandidate) ? originalCandidate : undefined;
-                if (!validDisplay && !validOriginal) continue;
-                pairs.push({
-                    display: validDisplay || validOriginal || '',
-                    original: validOriginal || validDisplay || '',
-                });
-            }
-            nextNode.outputArtifacts = pairs.map((pair) => pair.display);
-            if (!isVideoNode && !isAudioNode) {
-                nextNode.outputOriginalArtifacts = pairs.map((pair) => pair.original);
-            }
-
-            if (pairs.length > 0) {
-                if (isVideoNode) {
-                    if (!nextNode.videoSrc) nextNode.videoSrc = pairs[0].display;
-                } else if (!isAudioNode) {
-                    if (!nextNode.imageSrc) nextNode.imageSrc = pairs[0].display;
-                    if (!nextNode.originalImageSrc) nextNode.originalImageSrc = pairs[0].original;
-                }
-            }
-        }
-
-        if (!isVideoNode && !isAudioNode) {
-            if (!nextNode.originalImageSrc && nextNode.imageSrc && (!nextNode.outputOriginalArtifacts || nextNode.outputOriginalArtifacts.length === 0)) {
-                nextNode.originalImageSrc = nextNode.imageSrc;
-            }
-            if (!nextNode.imageSrc && nextNode.originalImageSrc) {
-                nextNode.imageSrc = nextNode.originalImageSrc;
-            }
-        }
-
-        return nextNode;
-    });
-};
-
-const hasSameNodeIdSet = (a: NodeData[], b: NodeData[]): boolean => {
-    if (a.length !== b.length) return false;
-    const bIds = new Set(b.map((node) => node.id));
-    for (const node of a) {
-        if (!bIds.has(node.id)) return false;
-    }
-    return true;
-};
-
-const countMediaRefs = (nodes: NodeData[]): number => {
-    let total = 0;
-    for (const node of nodes) {
-        if (node.imageSrc) total += 1;
-        if (node.originalImageSrc) total += 1;
-        if (node.videoSrc) total += 1;
-        if (node.audioSrc) total += 1;
-        if (node.audioFile) total += 1;
-        if (node.outputArtifacts && node.outputArtifacts.length > 0) total += node.outputArtifacts.length;
-        if (node.outputOriginalArtifacts && node.outputOriginalArtifacts.length > 0) total += node.outputOriginalArtifacts.length;
-    }
-    return total;
-};
-
-const loadNodes = (): NodeData[] => normalizeNodesForLoad(loadState<NodeData[]>('canvas_nodes', []));
-
-const loadDeletedNodes = (): NodeData[] => normalizeNodesForLoad(loadState<NodeData[]>('canvas_deleted_nodes', []));
-
-export const useCanvasState = () => {
-    // Core state from localStorage
-    const [nodes, setNodes] = useState<NodeData[]>(() => loadNodes());
-    const [connections, setConnections] = useState<Connection[]>(() => loadState('canvas_connections', []));
-    const [transform, setTransform] = useState<CanvasTransform>(() => loadState('canvas_transform', { x: 0, y: 0, k: 1 }));
-    const [canvasBg, setCanvasBg] = useState<string>(() => loadState('canvas_bg', '#0B0C0E'));
-    const [deletedNodes, setDeletedNodes] = useState<NodeData[]>(() => loadDeletedNodes());
+export const useCanvasState = ({ projectId, initialIsDark, onProjectMetaUpdated }: UseCanvasStateOptions) => {
+    const defaultBg = initialIsDark ? '#0B0C0E' : '#F5F7FA';
+    const [nodes, setNodes] = useState<NodeData[]>([]);
+    const [connections, setConnections] = useState<Connection[]>([]);
+    const [transform, setTransform] = useState<CanvasTransform>({ x: 0, y: 0, k: 1 });
+    const [canvasBg, setCanvasBg] = useState<string>(defaultBg);
+    const [deletedNodes, setDeletedNodes] = useState<NodeData[]>([]);
     const [isStorageHydrated, setIsStorageHydrated] = useState(false);
+    const [saveStatus, setSaveStatus] = useState<'saved' | 'saving'>('saved');
     const isStorageHydratedRef = useRef(false);
+    const activeProjectIdRef = useRef(projectId);
+    const onProjectMetaUpdatedRef = useRef(onProjectMetaUpdated);
+    onProjectMetaUpdatedRef.current = onProjectMetaUpdated;
     const indexedDbSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
     // Baseline of what the media record currently holds, so a persist can tell whether the
     // expensive media write is needed at all. Null means "unknown" and forces a write.
@@ -534,30 +174,53 @@ export const useCanvasState = () => {
     };
 
     useEffect(() => {
-        let isCancelled = false;
+        const targetBg = initialIsDark ? '#0B0C0E' : '#F5F7FA';
+        setCanvasBg(prev => (prev === targetBg ? prev : targetBg));
+    }, [initialIsDark]);
 
-        const hydrateFromIndexedDb = async () => {
+    useEffect(() => {
+        let isCancelled = false;
+        activeProjectIdRef.current = projectId;
+        isStorageHydratedRef.current = false;
+        setIsStorageHydrated(false);
+        setSaveStatus('saved');
+        lastPersistedMediaRef.current = null;
+
+        const hydrateProject = async () => {
             try {
-                const snapshot = await loadSnapshotFromIndexedDb();
+                const snapshot = await loadProjectSnapshot(projectId);
                 if (isCancelled) return;
 
-                const localUpdatedAt = loadState<number>(CANVAS_UPDATED_AT_KEY, 0);
-                const indexedUpdatedAt = snapshot?.updatedAt || 0;
-                const localNodes = loadNodes();
-                const normalizedIndexedNodes = normalizeNodesForLoad(Array.isArray(snapshot?.nodes) ? snapshot!.nodes : []);
-                const sameNodeSet = hasSameNodeIdSet(localNodes, normalizedIndexedNodes);
-                const indexedHasMoreMedia = sameNodeSet && countMediaRefs(normalizedIndexedNodes) > countMediaRefs(localNodes);
-                const shouldUseIndexed = !!snapshot && (indexedUpdatedAt >= localUpdatedAt || indexedHasMoreMedia);
+                const hydratedNodes = normalizeNodesForLoad(Array.isArray(snapshot?.nodes) ? snapshot!.nodes : []);
+                const hydratedConnections = Array.isArray(snapshot?.connections) ? snapshot!.connections : [];
+                const hydratedTransform = snapshot?.transform || { x: 0, y: 0, k: 1 };
+                const hydratedDeleted = normalizeNodesForLoad(Array.isArray(snapshot?.deletedNodes) ? snapshot!.deletedNodes : []);
+                const targetBg = initialIsDark ? '#0B0C0E' : '#F5F7FA';
 
-                if (shouldUseIndexed) {
-                    setNodes(normalizedIndexedNodes);
-                    setConnections(Array.isArray(snapshot!.connections) ? snapshot!.connections : []);
-                    setTransform(snapshot!.transform || { x: 0, y: 0, k: 1 });
-                    setCanvasBg(snapshot!.canvasBg || '#0B0C0E');
-                    setDeletedNodes(normalizeNodesForLoad(Array.isArray(snapshot!.deletedNodes) ? snapshot!.deletedNodes : []));
-                }
+                // Seed baselines before flipping isStorageHydratedRef so initial hydration
+                // never triggers a redundant multi-MB IndexedDB media rewrite.
+                lastPersistedMediaRef.current = buildMediaMap(hydratedNodes, hydratedDeleted);
+                lastHeavyPersistRef.current = {
+                    nodes: hydratedNodes,
+                    connections: hydratedConnections,
+                    canvasBg: targetBg,
+                    deletedNodes: hydratedDeleted,
+                };
+                latestCanvasSnapshotRef.current = {
+                    nodes: hydratedNodes,
+                    connections: hydratedConnections,
+                    transform: hydratedTransform,
+                    canvasBg: targetBg,
+                    deletedNodes: hydratedDeleted,
+                };
+
+                setNodes(hydratedNodes);
+                setConnections(hydratedConnections);
+                setTransform(hydratedTransform);
+                setCanvasBg(targetBg);
+                setDeletedNodes(hydratedDeleted);
             } catch (e) {
-                console.warn('Failed to hydrate canvas state from IndexedDB', e);
+                console.warn(`Failed to hydrate project ${projectId} from IndexedDB`, e);
             } finally {
                 if (!isCancelled) {
                     isStorageHydratedRef.current = true;
@@ -566,12 +229,12 @@ export const useCanvasState = () => {
             }
         };
 
-        hydrateFromIndexedDb();
+        hydrateProject();
 
         return () => {
             isCancelled = true;
         };
-    }, []);
+    }, [projectId]);
 
     const persistCanvasState = useCallback((state?: {
         nodes?: NodeData[];
@@ -582,11 +245,12 @@ export const useCanvasState = () => {
     }) => {
         if (!isStorageHydratedRef.current) return;
 
-        const nextNodes = state?.nodes ?? nodes;
-        const nextConnections = state?.connections ?? connections;
-        const nextTransform = state?.transform ?? transform;
-        const nextCanvasBg = state?.canvasBg ?? canvasBg;
-        const nextDeletedNodes = state?.deletedNodes ?? deletedNodes;
+        const targetProjectId = projectId;
+        const nextNodes = state?.nodes ?? latestCanvasSnapshotRef.current.nodes;
+        const nextConnections = state?.connections ?? latestCanvasSnapshotRef.current.connections;
+        const nextTransform = state?.transform ?? latestCanvasSnapshotRef.current.transform;
+        const nextCanvasBg = state?.canvasBg ?? latestCanvasSnapshotRef.current.canvasBg;
+        const nextDeletedNodes = state?.deletedNodes ?? latestCanvasSnapshotRef.current.deletedNodes;
         const snapshot: PersistedCanvasSnapshot = {
             nodes: nextNodes,
             connections: nextConnections,
@@ -596,72 +260,59 @@ export const useCanvasState = () => {
             updatedAt: Date.now(),
         };
 
-        // Generated/imported media lives in node state as base64 `data:` URLs, so serializing
-        // nodes verbatim means a multi-megabyte JSON.stringify plus a synchronous localStorage
-        // write on the main thread — after every option change and every drag, on a 240ms
-        // debounce. Worse, that payload routinely exceeds the ~5MB quota, so the write throws
-        // and the whole thing gets stringified a second time to produce the stripped fallback.
-        // IndexedDB stores the full-fidelity snapshot via structured clone (no JSON, no quota
-        // pressure), so when it is available localStorage only needs to carry the lightweight
-        // copy: it stays a fast write, and hydration already prefers the richer IndexedDB
-        // snapshot on load via its `indexedHasMoreMedia` check.
-        const writeLocalStorage = (nodesToWrite: NodeData[], deletedToWrite: NodeData[]) => {
-            localStorage.setItem('canvas_nodes', JSON.stringify(nodesToWrite));
-            localStorage.setItem('canvas_connections', JSON.stringify(snapshot.connections));
-            localStorage.setItem('canvas_transform', JSON.stringify(snapshot.transform));
-            localStorage.setItem('canvas_bg', JSON.stringify(snapshot.canvasBg));
-            localStorage.setItem('canvas_deleted_nodes', JSON.stringify(deletedToWrite));
-            localStorage.setItem(CANVAS_UPDATED_AT_KEY, JSON.stringify(snapshot.updatedAt));
-        };
-
-        try {
-            if (canvasDbAvailable === false) {
-                // No IndexedDB: localStorage is the only durable store, so keep media inline
-                // and fall back to the stripped copy only if the quota rejects it.
-                writeLocalStorage(snapshot.nodes, snapshot.deletedNodes);
-            } else {
-                writeLocalStorage(
-                    stripHeavyMediaForFallback(snapshot.nodes),
-                    stripHeavyMediaForFallback(snapshot.deletedNodes)
-                );
-            }
-        } catch (e) {
-            console.warn('Failed to persist canvas state', e);
-            try {
-                writeLocalStorage(
-                    stripHeavyMediaForFallback(snapshot.nodes),
-                    stripHeavyMediaForFallback(snapshot.deletedNodes)
-                );
-            } catch (fallbackError) {
-                console.warn('Failed to persist lightweight canvas fallback', fallbackError);
-            }
-        }
-
         const mediaMap = buildMediaMap(snapshot.nodes, snapshot.deletedNodes);
         const mediaChanged = !isSameMediaMap(lastPersistedMediaRef.current, mediaMap);
         const mediaToWrite = mediaChanged ? mediaMap : null;
         if (mediaChanged) lastPersistedMediaRef.current = mediaMap;
 
+        setSaveStatus('saving');
         indexedDbSaveQueueRef.current = indexedDbSaveQueueRef.current
             .catch(() => undefined)
-            .then(() => saveSnapshotToIndexedDb(snapshot, mediaToWrite))
+            .then(async () => {
+                await saveProjectSnapshot(targetProjectId, snapshot, mediaToWrite);
+                const updatedMeta = await syncProjectMetaFromSnapshot(
+                    targetProjectId,
+                    snapshot.nodes,
+                    mediaChanged,
+                    snapshot.updatedAt,
+                );
+                if (updatedMeta && activeProjectIdRef.current === targetProjectId) {
+                    onProjectMetaUpdatedRef.current?.(updatedMeta);
+                }
+            })
             .catch((e) => {
                 // The in-memory baseline assumed the write landed; drop it so the next
                 // persist re-writes media rather than silently skipping it forever.
                 if (mediaChanged) lastPersistedMediaRef.current = null;
-                console.warn('Failed to persist canvas state to IndexedDB', e);
+                console.warn(`Failed to persist project ${targetProjectId} to IndexedDB`, e);
+            })
+            .finally(() => {
+                if (activeProjectIdRef.current === targetProjectId) {
+                    setSaveStatus('saved');
+                }
             });
-    }, [nodes, connections, transform, canvasBg, deletedNodes]);
+    }, [projectId]);
 
     const persistTransformOnly = useCallback((nextTransform?: CanvasTransform) => {
         if (!isStorageHydratedRef.current) return;
-        const value = nextTransform ?? transform;
-        try {
-            localStorage.setItem('canvas_transform', JSON.stringify(value));
-        } catch (e) {
-            console.warn('Failed to persist canvas transform', e);
-        }
-    }, [transform]);
+        const targetProjectId = projectId;
+        const current = latestCanvasSnapshotRef.current;
+        const snapshot: PersistedCanvasSnapshot = {
+            nodes: current.nodes,
+            connections: current.connections,
+            transform: nextTransform ?? current.transform,
+            canvasBg: current.canvasBg,
+            deletedNodes: current.deletedNodes,
+            updatedAt: Date.now(),
+        };
+
+        indexedDbSaveQueueRef.current = indexedDbSaveQueueRef.current
+            .catch(() => undefined)
+            .then(() => saveProjectSnapshot(targetProjectId, snapshot, null))
+            .catch((e) => {
+                console.warn(`Failed to persist transform for project ${targetProjectId}`, e);
+            });
+    }, [projectId]);
 
     const clearScheduledHeavyPersist = useCallback(() => {
         if (heavyPersistTimeoutRef.current !== null) {
@@ -814,10 +465,19 @@ export const useCanvasState = () => {
     }, [transform, isStorageHydrated, dragMode, persistTransformOnly]);
 
     // Flush pending changes when tab is hidden or page is refreshed
+    const flushPendingPersist = useCallback(async () => {
+        clearScheduledHeavyPersist();
+        if (isStorageHydratedRef.current) {
+            persistCanvasState(latestCanvasSnapshotRef.current);
+        }
+        await indexedDbSaveQueueRef.current.catch(() => undefined);
+    }, [clearScheduledHeavyPersist, persistCanvasState]);
+
     useEffect(() => {
         const flushNow = () => {
-            persistTransformOnly(transform);
-            persistCanvasState();
+            if (!isStorageHydratedRef.current) return;
+            clearScheduledHeavyPersist();
+            persistCanvasState(latestCanvasSnapshotRef.current);
         };
 
         const handleBeforeUnload = () => {
@@ -837,7 +497,7 @@ export const useCanvasState = () => {
             window.removeEventListener('beforeunload', handleBeforeUnload);
             document.removeEventListener('visibilitychange', handleVisibilityChange);
         };
-    }, [persistCanvasState, persistTransformOnly, transform]);
+    }, [clearScheduledHeavyPersist, persistCanvasState]);
 
     // Viewport resize handler
     useEffect(() => {
@@ -1346,10 +1006,13 @@ export const useCanvasState = () => {
         
         // Computed
         isDark,
+        isStorageHydrated,
+        saveStatus,
         
         // Utils
         screenToWorld,
         updateNodeData,
         markInteractionActivity,
+        flushPendingPersist,
     };
 };

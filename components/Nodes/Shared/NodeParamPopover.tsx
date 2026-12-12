@@ -277,7 +277,7 @@ export const AspectRatioWireframe: React.FC<{
 
     return (
         <div className="flex items-center justify-center shrink-0" style={{ width: size, height: size }}>
-            <div style={{ width: w, height: h }} className={`border-[1.5px] rounded-[2px] transition-colors ${borderColor}`} />
+            <div style={{ width: w, height: h }} className={`border-[1.5px] rounded-[2px] transition-all duration-200 ease-out ${borderColor}`} />
         </div>
     );
 };

@@ -8,6 +8,7 @@ interface SidebarProps {
   onSaveWorkflow: () => void;
   onLoadWorkflow: () => void;
   onNewWorkflow: () => void;
+  onBackToProjects?: () => void;
   onImportAsset: () => void;
   onOpenSettings: (tab: string) => void;
   onUpdateCanvasBg: (color: string) => void;
@@ -120,6 +121,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   onSaveWorkflow, 
   onLoadWorkflow, 
   onNewWorkflow,
+  onBackToProjects,
   onImportAsset,
   onOpenSettings,
   onUpdateCanvasBg,
@@ -424,6 +426,12 @@ const Sidebar: React.FC<SidebarProps> = ({
         title = "My Workflow";
         content = (
           <>
+            {onBackToProjects && (
+              <>
+                <SubMenuItem icon={Icons.Home} label="返回项目管理" onClick={() => { setActiveMenu(null); onBackToProjects(); }} />
+                <div className={`my-1 h-px ${dividerColor}`} />
+              </>
+            )}
             <SubMenuItem icon={Icons.FilePlus} label="New Workflow" onClick={onNewWorkflow} />
             <SubMenuItem icon={Icons.FolderOpen} label="Open Workflow" onClick={onLoadWorkflow} />
             <SubMenuItem icon={Icons.Save} label="Save Workflow" onClick={onSaveWorkflow} />
@@ -540,6 +548,7 @@ export default memo(Sidebar, (prev, next) => {
     prev.onSaveWorkflow === next.onSaveWorkflow &&
     prev.onLoadWorkflow === next.onLoadWorkflow &&
     prev.onNewWorkflow === next.onNewWorkflow &&
+    prev.onBackToProjects === next.onBackToProjects &&
     prev.onImportAsset === next.onImportAsset &&
     prev.onOpenSettings === next.onOpenSettings &&
     prev.onUpdateCanvasBg === next.onUpdateCanvasBg &&

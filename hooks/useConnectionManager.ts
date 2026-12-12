@@ -27,7 +27,7 @@ const getPrimaryConnectedMedia = (node: NodeData): InputEntry | null => {
     return { src, isVideo: !!node.videoSrc, isAudio: !!node.audioSrc, title };
 };
 
-const canConnectNodes = (source: NodeData | undefined, target: NodeData | undefined): boolean => {
+export const canConnectNodes = (source: NodeData | undefined, target: NodeData | undefined): boolean => {
     if (!source || !target || source.id === target.id) return false;
     if (target.type === NodeType.ORIGINAL_IMAGE || target.type === NodeType.GROUP || target.type === NodeType.AUDIO) return false;
     if (source.type === NodeType.AUDIO) return target.type === NodeType.TEXT_TO_VIDEO;
@@ -53,6 +53,9 @@ export const useConnectionManager = ({
     setSuggestedNodes,
     setSelectedConnectionId,
 }: UseConnectionManagerProps) => {
+    const nodesRef = useRef(nodes);
+    nodesRef.current = nodes;
+
     const sourceMediaById = useMemo(() => {
         const map = new Map<string, InputEntry>();
         for (const node of nodes) {
@@ -120,8 +123,9 @@ export const useConnectionManager = ({
     }, [inputsMap]);
 
     const createConnection = useCallback((sourceId: string, targetId: string) => {
-        const source = nodes.find(node => node.id === sourceId);
-        const target = nodes.find(node => node.id === targetId);
+        const currentNodes = nodesRef.current;
+        const source = currentNodes.find(node => node.id === sourceId);
+        const target = currentNodes.find(node => node.id === targetId);
         if (!canConnectNodes(source, target)) return;
 
         setConnections(prev => {
@@ -133,16 +137,17 @@ export const useConnectionManager = ({
         setDragMode('NONE');
         setTempConnection(null);
         setSuggestedNodes([]);
-    }, [nodes, setConnections, setDragMode, setTempConnection, setSuggestedNodes]);
+    }, [setConnections, setDragMode, setTempConnection, setSuggestedNodes]);
 
     const createConnections = useCallback((sourceIds: string[], targetId: string) => {
-        const target = nodes.find(node => node.id === targetId);
+        const currentNodes = nodesRef.current;
+        const target = currentNodes.find(node => node.id === targetId);
         const normalizedSourceIds = Array.from(
             new Set(
                 (sourceIds || [])
                     .map(id => String(id || '').trim())
                     .filter(id => !!id && id !== targetId)
-                    .filter(id => canConnectNodes(nodes.find(node => node.id === id), target))
+                    .filter(id => canConnectNodes(currentNodes.find(node => node.id === id), target))
             )
         );
 
@@ -169,7 +174,7 @@ export const useConnectionManager = ({
         setDragMode('NONE');
         setTempConnection(null);
         setSuggestedNodes([]);
-    }, [nodes, setConnections, setDragMode, setTempConnection, setSuggestedNodes]);
+    }, [setConnections, setDragMode, setTempConnection, setSuggestedNodes]);
 
     const removeConnection = useCallback((id: string) => {
         setConnections(prev => prev.filter(c => c.id !== id));

@@ -357,7 +357,10 @@ export const RichPromptEditor = React.forwardRef<RichPromptEditorHandle, RichPro
         const parsed = parseCanonicalRef(rawToken);
         if (!parsed) {
             const safe = escapeHtml(rawToken);
-            return `<span class="inline-flex items-center justify-center h-7 px-2.5 mx-1 rounded-lg bg-lime-500/15 text-lime-300 border border-lime-500/30 font-semibold text-[13px] leading-none align-middle select-none chip" contenteditable="false" data-value="${safe}">${safe}</span>\u200B`;
+            const fallbackPillClass = isDark
+                ? 'bg-lime-500/15 text-lime-300 border-lime-500/30'
+                : 'bg-lime-100 text-lime-800 border-lime-300';
+            return `<span class="inline-flex items-center justify-center h-7 px-2.5 mx-1 rounded-lg border font-semibold text-[13px] leading-none align-middle select-none chip ${fallbackPillClass}" contenteditable="false" data-value="${safe}">${safe}</span>\u200B`;
         }
 
         const item = refLookup.get(parsed.refKey);
@@ -370,11 +373,14 @@ export const RichPromptEditor = React.forwardRef<RichPromptEditorHandle, RichPro
             const titleAttr = escapeHtml(item?.label || `图片 ${parsed.order}`);
             const boxClass = isDark
                 ? 'bg-[#18181B] border-white/15 hover:border-lime-400/70'
-                : 'bg-gray-100 border-gray-300 hover:border-lime-500';
+                : 'bg-white border-gray-200/90 shadow-sm hover:border-lime-500';
+            const badgeClass = isDark
+                ? 'bg-zinc-900/85 text-zinc-100 border-t border-l border-white/10'
+                : 'bg-white/90 text-gray-800 border-t border-l border-black/10 shadow-[0_-1px_2px_rgba(0,0,0,0.04)]';
             const inner = thumbSrc
                 ? `<img src="${thumbSrc}" alt="${titleAttr}" draggable="false" class="w-full h-full object-cover pointer-events-none" />`
                 : `<svg viewBox="0 0 24 24" class="w-3.5 h-3.5 text-zinc-400 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>`;
-            return `<span class="relative inline-flex items-center justify-center w-8 h-8 mx-1 rounded-lg border overflow-hidden align-middle select-none chip cursor-zoom-in transition-colors ${boxClass}" contenteditable="false" data-value="${safeToken}" data-ref-key="${safeRefKey}" title="${titleAttr}">${inner}<span class="absolute bottom-0 right-0 px-1 rounded-tl bg-black/75 text-white text-[9px] font-bold leading-[12px] pointer-events-none">${badge}</span></span>\u200B`;
+            return `<span class="relative inline-flex items-center justify-center w-8 h-8 mx-1 rounded-lg border overflow-hidden align-middle select-none chip cursor-zoom-in transition-colors ${boxClass}" contenteditable="false" data-value="${safeToken}" data-ref-key="${safeRefKey}" title="${titleAttr}">${inner}<span class="absolute bottom-0 right-0 px-1 py-[1px] rounded-tl-[5px] backdrop-blur-[2px] text-[8.5px] font-semibold leading-[10px] pointer-events-none ${badgeClass}">${badge}</span></span>\u200B`;
         }
 
         if (parsed.kind === 'video') {

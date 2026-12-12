@@ -280,6 +280,11 @@
     -webkit-user-modify: read-only !important;
 }
 
+.chip,
+.chip * {
+    -webkit-text-fill-color: currentColor !important;
+}
+
 /* ============================================
    iOS 按钮触摸事件修复 - 仅针对特定按钮
    ============================================ */
@@ -366,4 +371,211 @@
     background: #a3e635;
     border: 2px solid #18181b;
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+/* ============================================
+   Fox Couture + Pulse 3D Hybrid Launcher Styles
+   ============================================ */
+
+.font-fox-body {
+    font-family: 'Archivo', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-stretch: 112%;
+}
+
+.font-fox-heading {
+    font-family: 'Archivo', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-weight: 900;
+    font-stretch: 125%;
+    letter-spacing: -0.025em;
+}
+
+.font-fox-outfit {
+    font-family: 'Outfit', 'Inter', sans-serif;
+}
+
+@keyframes foxGrainShift {
+    0% { transform: translate(0, 0); }
+    16.6% { transform: translate(-3%, 2%); }
+    33.3% { transform: translate(2%, -4%); }
+    50% { transform: translate(-4%, -1%); }
+    66.6% { transform: translate(3%, 3%); }
+    100% { transform: translate(0, 0); }
+}
+
+.fox-film-grain {
+    position: fixed;
+    inset: -50%;
+    z-index: 6;
+    pointer-events: none;
+    opacity: 0.06;
+    mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E");
+    animation: foxGrainShift 1s steps(6) infinite;
+}
+
+.fox-vignette {
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+    pointer-events: none;
+    box-shadow: inset 0 0 180px rgba(60, 52, 44, 0.22);
+}
+
+.fox-pill {
+    background: rgba(255, 255, 255, 0.48);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(11, 11, 11, 0.08);
+    transition: background-color 0.25s ease, transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s ease;
+}
+
+.fox-pill:hover {
+    background: rgba(255, 255, 255, 0.82);
+    box-shadow: 0 8px 24px -14px rgba(11, 11, 11, 0.25);
+}
+
+.fox-pill .fox-pill-dot {
+    transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.25s ease, color 0.25s ease;
+}
+
+.fox-pill:hover .fox-pill-dot {
+    background-color: #ff5a1f;
+    color: #ffffff;
+    transform: rotate(90deg) scale(1.08);
+}
+
+.fox-novubar {
+    background: #0b0b0b;
+    color: #ffffff;
+    box-shadow: 0 4px 0 rgba(11, 11, 11, 0.22), 0 10px 24px -8px rgba(11, 11, 11, 0.35);
+    transition: transform 0.14s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.14s ease, background-color 0.2s ease;
+}
+
+.fox-novubar:hover {
+    background: #1a1a1a;
+}
+
+.fox-novubar:active,
+.fox-novubar.is-pressed {
+    transform: translateY(3px);
+    box-shadow: 0 1px 0 rgba(11, 11, 11, 0.24), 0 4px 10px -6px rgba(11, 11, 11, 0.35);
+}
+
+.fox-index-link {
+    position: relative;
+}
+
+.fox-index-link::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -3px;
+    height: 1.5px;
+    background: #ff5a1f;
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.fox-index-link:hover::after {
+    transform: scaleX(1);
+}
+
+@keyframes foxBlink {
+    0%, 100% { opacity: 0.22; transform: scale(0.9); }
+    50% { opacity: 0.95; transform: scale(1.1); }
+}
+
+.fox-blink-dot {
+    animation: foxBlink 2.2s infinite ease-in-out;
+}
+
+.fox-video-feather {
+    -webkit-mask-image: radial-gradient(ellipse 68% 82% at 50% 50%, #000 58%, rgba(0, 0, 0, 0.85) 74%, transparent 98%);
+    mask-image: radial-gradient(ellipse 68% 82% at 50% 50%, #000 58%, rgba(0, 0, 0, 0.85) 74%, transparent 98%);
+}
+
+.pulse-spring-pill {
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1px solid rgba(11, 11, 11, 0.07);
+    box-shadow: 0 10px 30px -16px rgba(11, 11, 11, 0.18);
+    transition:
+        transform 0.38s cubic-bezier(0.34, 1.56, 0.64, 1),
+        padding-right 0.38s cubic-bezier(0.34, 1.56, 0.64, 1),
+        background-color 0.25s ease,
+        box-shadow 0.25s ease;
+}
+
+.pulse-spring-pill:hover {
+    transform: translateX(10px) scale(1.015);
+    padding-right: 2.15rem;
+    background: #ffffff;
+    box-shadow: 0 18px 38px -16px rgba(255, 90, 31, 0.22);
+}
+
+.pulse-spring-pill .pulse-pill-badge {
+    transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1), background-color 0.25s ease, color 0.25s ease;
+}
+
+.pulse-spring-pill:hover .pulse-pill-badge {
+    background-color: #ff5a1f;
+    color: #ffffff;
+    transform: scale(1.08) rotate(90deg);
+}
+
+.pulse-sheet {
+    transition: transform 0.56s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease;
+    will-change: transform;
+}
+
+@keyframes foxLineUp {
+    from {
+        transform: translateY(105%);
+    }
+    to {
+        transform: translateY(0);
+    }
+}
+
+.fox-line-reveal {
+    display: inline-block;
+    animation: foxLineUp 0.85s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.fox-dark-scroll {
+    color-scheme: dark;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+.fox-dark-scroll::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+.fox-dark-scroll::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.fox-dark-scroll::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.16);
+    border-radius: 9999px;
+    transition: background-color 0.2s ease;
+}
+
+.fox-dark-scroll::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.32);
+}
+
+.fox-dark-scroll::-webkit-scrollbar-corner {
+    background: transparent;
+}
+
+.fox-dark-scroll::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
 }

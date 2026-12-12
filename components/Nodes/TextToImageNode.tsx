@@ -9,6 +9,7 @@ import { LocalEditableTitle, LocalMediaStack, LoadingOverlay } from './Shared/Lo
 import { ModelPickerPopover } from './Shared/ModelPickerPopover';
 import { ImageParamsPopover, BatchCountPopover, ReferenceInputStrip } from './Shared/NodeParamPopover';
 import { RichPromptEditor, type RichPromptEditorHandle } from './Shared/RichPromptEditor';
+import { useAnimatedRatioResize, RatioMorphOverlay } from './Shared/useAnimatedRatioResize';
 
 const normalizePromptInput = (value: string): string =>
     String(value || '')
@@ -168,26 +169,21 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
         [currentModel, data.count]
     );
 
+    const {
+        animateToRatio,
+        isMorphingRatio,
+        morphBadgeRatio,
+        isBadgeVisible,
+    } = useAnimatedRatioResize({
+        x: data.x,
+        y: data.y,
+        width: data.width,
+        height: data.height,
+        applyUpdates: applyImmediateNodeUpdates,
+    });
+
     const handleRatioChange = (ratio: string) => {
-        const currentShort = Math.min(data.width, data.height);
-        const baseSize = Math.max(currentShort, 400); // Preserve current scale, min 400px
-
-        const [wStr, hStr] = ratio.split(':');
-        const wR = parseFloat(wStr);
-        const hR = parseFloat(hStr);
-        const r = wR / hR;
-
-        let newW, newH;
-        if (r >= 1) {
-            // Landscape or Square: Height is limiting factor
-            newH = baseSize;
-            newW = baseSize * r;
-        } else {
-            // Portrait: Width is limiting factor
-            newW = baseSize;
-            newH = baseSize / r;
-        }
-        applyImmediateNodeUpdates({ aspectRatio: ratio, width: Math.round(newW), height: Math.round(newH) });
+        animateToRatio(ratio);
     };
 
     const hasResult = !!data.imageSrc && !data.isLoading;
@@ -236,6 +232,7 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
                      <span className="text-[10px] uppercase tracking-wider font-bold opacity-40">TEXT TO IMAGE</span>
                  </div>
              )}
+             <RatioMorphOverlay ratio={morphBadgeRatio} isMorphing={isMorphingRatio} isVisible={isBadgeVisible} isDark={isDark} />
              {data.isLoading && <LoadingOverlay />}
         </div>
 

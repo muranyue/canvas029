@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { NodeData, CanvasTransform, Point, NodeType, Connection } from '../types';
 import { AUDIO_NODE_HEIGHT, AUDIO_NODE_WIDTH, calculateImportDimensions, createDisplayImageSrc } from './useNodeOperations';
 import { getCanvasMediaFileKind } from '../services/mode/video/sd2Assets';
+import { downloadWorkflowSnapshot, parseWorkflowFileContent } from '../services/workflowSerialization';
 
 const ALIGNMENT_SNAP_DISTANCE_PX = 10;
 
@@ -38,6 +39,7 @@ interface CanvasStateSetters {
     showColorPicker: boolean;
     bulkConnectSourceIds: Set<string> | null;
     desktopPlatform: 'WIN' | 'MAC';
+    projectName?: string;
     setNodes: (value: NodeData[] | ((prev: NodeData[]) => NodeData[])) => void;
     setConnections: (value: Connection[] | ((prev: Connection[]) => Connection[])) => void;
     setTransform: (value: CanvasTransform | ((prev: CanvasTransform) => CanvasTransform)) => void;
@@ -71,124 +73,6 @@ interface CanvasOperations {
     createConnections: (sourceIds: string[], targetId: string) => void;
 }
 
-// Serialize each graph item separately so a large canvas does not exceed the
-// JavaScript maximum string length while building one monolithic JSON string.
-const serializeJsonArrayParts = <T,>(items: T[], label: string): BlobPart[] => {
-    const parts: BlobPart[] = ['['];
-
-    items.forEach((item, index) => {
-        let serialized: string | undefined;
-        try {
-            serialized = JSON.stringify(item);
-        } catch (error) {
-            const detail = error instanceof Error ? error.message : String(error);
-            throw new Error(`${label}[${index}] could not be serialized: ${detail}`);
-        }
-
-        if (serialized === undefined) {
-            throw new Error(`${label}[${index}] could not be serialized.`);
-        }
-
-        if (index > 0) parts.push(',');
-        parts.push(serialized);
-    });
-
-    parts.push(']');
-    return parts;
-};
-
-const serializeJsonObjectParts = (object: Record<string, string>, label: string): BlobPart[] => {
-    const entries = Object.entries(object);
-    const parts: BlobPart[] = ['{'];
-
-    entries.forEach(([key, value], index) => {
-        if (index > 0) parts.push(',');
-        let serializedValue: string | undefined;
-        try {
-            serializedValue = JSON.stringify(value);
-        } catch (error) {
-            const detail = error instanceof Error ? error.message : String(error);
-            throw new Error(`${label}.${key} could not be serialized: ${detail}`);
-        }
-        if (serializedValue === undefined) {
-            throw new Error(`${label}.${key} could not be serialized.`);
-        }
-        parts.push(JSON.stringify(key), ':', serializedValue);
-    });
-
-    parts.push('}');
-    return parts;
-};
-
-const WORKFLOW_MEDIA_FIELDS = ['imageSrc', 'originalImageSrc', 'videoSrc', 'audioSrc', 'outputArtifacts', 'outputOriginalArtifacts'] as const;
-type WorkflowMediaRef = { $mediaRef: string };
-
-const isWorkflowMediaRef = (value: unknown): value is WorkflowMediaRef => (
-    !!value && typeof value === 'object' && '$mediaRef' in value &&
-    typeof (value as { $mediaRef?: unknown }).$mediaRef === 'string'
-);
-
-const createWorkflowMediaSerializer = (nodes: NodeData[], deletedNodes: NodeData[]) => {
-    const mediaIds = new Map<string, string>();
-    const media: Record<string, string> = {};
-    let nextMediaId = 1;
-
-    const getMediaRef = (value: string): WorkflowMediaRef => {
-        let id = mediaIds.get(value);
-        if (!id) {
-            id = `media-${nextMediaId++}`;
-            mediaIds.set(value, id);
-            media[id] = value;
-        }
-        return { $mediaRef: id };
-    };
-
-    const serializeNode = (node: NodeData): Record<string, unknown> => {
-        const serialized: Record<string, unknown> = { ...node };
-        // File objects cannot be restored from JSON; keep filename metadata only.
-        delete serialized.audioFile;
-
-        for (const field of WORKFLOW_MEDIA_FIELDS) {
-            const value = node[field as keyof NodeData];
-            if (typeof value === 'string' && value.length > 0) {
-                serialized[field] = getMediaRef(value);
-            } else if (Array.isArray(value)) {
-                serialized[field] = value.map((item) => (
-                    typeof item === 'string' && item.length > 0 ? getMediaRef(item) : item
-                ));
-            }
-        }
-        return serialized;
-    };
-
-    return {
-        media,
-        nodes: nodes.map(serializeNode),
-        deletedNodes: deletedNodes.map(serializeNode),
-    };
-};
-
-const restoreWorkflowMedia = (items: unknown, media: unknown): NodeData[] => {
-    if (!Array.isArray(items)) return [];
-    const mediaMap = media && typeof media === 'object' ? media as Record<string, unknown> : {};
-    const resolve = (value: unknown): unknown => {
-        if (!isWorkflowMediaRef(value)) return value;
-        const restored = mediaMap[value.$mediaRef];
-        return typeof restored === 'string' ? restored : '';
-    };
-
-    return items.map((rawItem) => {
-        if (!rawItem || typeof rawItem !== 'object') return rawItem as NodeData;
-        const node = { ...(rawItem as Record<string, unknown>) };
-        for (const field of WORKFLOW_MEDIA_FIELDS) {
-            const value = node[field];
-            if (isWorkflowMediaRef(value)) node[field] = resolve(value);
-            else if (Array.isArray(value)) node[field] = value.map(resolve);
-        }
-        return node as unknown as NodeData;
-    });
-};
-
 export interface UseCanvasHandlersProps {
     refs: CanvasRefs;
     state: CanvasStateSetters;
@@ -204,7 +88,7 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
 
     const {
         nodes, deletedNodes, connections, transform, selectedNodeIds, selectedConnectionId, dragMode,
-        contextMenu, quickAddMenu, showColorPicker, bulkConnectSourceIds, desktopPlatform,
+        contextMenu, quickAddMenu, showColorPicker, bulkConnectSourceIds, desktopPlatform, projectName,
         setNodes, setConnections, setTransform, setDeletedNodes,
         setSelectedNodeIds, setSelectedConnectionId, setSelectionBox, setDragMode,
         setTempConnection, setSuggestedNodes, setContextMenu, setQuickAddMenu,
@@ -549,48 +433,8 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
 
     // ========== Workflow Handlers ==========
     const handleSaveWorkflow = useCallback((): boolean => {
-        let stage = 'prepare workflow data';
-        try {
-            const mediaData = createWorkflowMediaSerializer(nodes, deletedNodes);
-            stage = 'serialize workflow data';
-            const workflowParts: BlobPart[] = ['{"nodes":'];
-            workflowParts.push(...serializeJsonArrayParts(mediaData.nodes, 'nodes'));
-            workflowParts.push(',"connections":');
-            workflowParts.push(...serializeJsonArrayParts(connections, 'connections'));
-            workflowParts.push(',"transform":');
-            workflowParts.push(JSON.stringify(transform));
-            workflowParts.push(',"deletedNodes":');
-            workflowParts.push(...serializeJsonArrayParts(mediaData.deletedNodes, 'deletedNodes'));
-            workflowParts.push(',"media":');
-            workflowParts.push(...serializeJsonObjectParts(mediaData.media, 'media'));
-            workflowParts.push(',"version":"1.2"}');
-
-            stage = 'create download file';
-            const blob = new Blob(workflowParts, { type: "application/json" });
-
-            // Keep the Blob URL alive briefly so browsers can begin the download before cleanup.
-            stage = 'create download URL';
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = `workflow-${Date.now()}.aistudio-flow`;
-            link.style.display = 'none';
-
-            stage = 'start download';
-            document.body.appendChild(link);
-            link.click();
-            window.setTimeout(() => {
-                link.remove();
-                URL.revokeObjectURL(url);
-            }, 1000);
-            return true;
-        } catch (error) {
-            const detail = error instanceof Error ? error.message : String(error);
-            console.error('Failed to save workflow', { stage, error, nodeCount: nodes.length, connectionCount: connections.length });
-            alert(`Failed to save workflow during ${stage}: ${detail}. The canvas was not cleared.`);
-            return false;
-        }
-    }, [nodes, connections, transform, deletedNodes]);
+        return downloadWorkflowSnapshot({ nodes, connections, transform, deletedNodes }, projectName);
+    }, [nodes, connections, transform, deletedNodes, projectName]);
 
     const handleConfirmNew = useCallback((shouldSave: boolean) => {
         if (shouldSave && !handleSaveWorkflow()) return;
@@ -610,16 +454,13 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
         const reader = new FileReader();
         reader.onload = (event) => {
             try {
-                const data = JSON.parse(event.target?.result as string);
-                if (data.nodes && data.connections) {
-                    setNodes(restoreWorkflowMedia(data.nodes, data.media));
-                    setConnections(data.connections);
-                    // Workflows saved before history support intentionally open with an empty history.
-                    setDeletedNodes(restoreWorkflowMedia(data.deletedNodes, data.media));
-                    if (data.transform) {
-                        cancelScheduledTransform();
-                        setTransform(data.transform);
-                    }
+                const parsed = parseWorkflowFileContent(event.target?.result as string);
+                setNodes(parsed.nodes);
+                setConnections(parsed.connections);
+                setDeletedNodes(parsed.deletedNodes);
+                if (parsed.transform) {
+                    cancelScheduledTransform();
+                    setTransform(parsed.transform);
                 }
             } catch (err) { console.error(err); alert("Invalid workflow file"); }
         };
