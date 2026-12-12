@@ -10,7 +10,6 @@ import { PreviewModal } from './components/PreviewModal';
 import { CanvasArea } from './components/CanvasArea';
 import { ImageCropModal, ImageCropResult } from './components/ImageCropModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { Sd2AssetLibraryModal } from './components/Sd2AssetLibraryModal';
 import { CanvasAssetPickerModal } from './components/CanvasAssetPickerModal';
 import {
     useCanvasState,
@@ -51,7 +50,6 @@ const CanvasWithSidebar: React.FC = () => {
     const nodeToReplaceRef = useRef<string | null>(null);
     const draggingNodesRef = useRef<Set<string>>(new Set());
     const touchStartRef = useRef<{ x: number; y: number; dist: number; centerX: number; centerY: number } | null>(null);
-    const [isSd2AssetLibraryOpen, setIsSd2AssetLibraryOpen] = useState(false);
     const [assetPickerTargetNodeId, setAssetPickerTargetNodeId] = useState<string | null>(null);
     const [renderModeOverride, setRenderModeOverride] = useState<'AUTO' | 'FULL' | 'CULL'>('AUTO');
     const [draggingNodeIds, setDraggingNodeIds] = useState<Set<string>>(new Set());
@@ -87,7 +85,7 @@ const CanvasWithSidebar: React.FC = () => {
         nodes, setNodes, connections, setConnections, deletedNodes, setDeletedNodes,
         selectedNodeIds, setSelectedNodeIds, updateNodeData, markInteractionActivity, screenToWorld, getInputImages, containerRef,
     });
-    const { addNode, addAudioNodeFromFile, deleteNode, handleGenerate, handleMaximize, handleDownload, handleUploadToAssetLibrary, handleAlign, handleToolbarAction, generateId } = nodeOps;
+    const { addNode, addAudioNodeFromFile, deleteNode, handleGenerate, handleMaximize, handleDownload, handleAlign, handleToolbarAction, generateId } = nodeOps;
 
     const handleCrop = useCallback((nodeId: string) => {
         const node = nodes.find(candidate => candidate.id === nodeId);
@@ -171,7 +169,6 @@ const CanvasWithSidebar: React.FC = () => {
     const handleSidebarLoadWorkflow = useCallback(() => workflowInputRef.current?.click(), []);
     const handleSidebarNewWorkflow = useCallback(() => setShowNewWorkflowDialog(true), []);
     const handleSidebarImportAsset = useCallback(() => assetInputRef.current?.click(), []);
-    const handleSidebarOpenSd2Library = useCallback(() => setIsSd2AssetLibraryOpen(true), []);
     const handleSidebarOpenSettings = useCallback(() => setIsSettingsOpen(true), []);
     const handleSidebarToggleDesktop = useCallback(() => {
         setDesktopPlatform(prev => prev === 'WIN' ? 'MAC' : 'WIN');
@@ -276,7 +273,6 @@ const CanvasWithSidebar: React.FC = () => {
                 onLoadWorkflow={handleSidebarLoadWorkflow}
                 onNewWorkflow={handleSidebarNewWorkflow}
                 onImportAsset={handleSidebarImportAsset}
-                onOpenSd2AssetLibrary={handleSidebarOpenSd2Library}
                 onOpenSettings={handleSidebarOpenSettings}
                 onUpdateCanvasBg={setCanvasBg}
                 desktopPlatform={desktopPlatform}
@@ -335,7 +331,6 @@ const CanvasWithSidebar: React.FC = () => {
                 handleCrop={handleCrop}
                 handleMaximize={handleMaximize}
                 handleDownload={handleDownload}
-                handleUploadToAssetLibrary={handleUploadToAssetLibrary}
                 handleToolbarAction={handleToolbarAction}
                 handleUpload={triggerReplaceImage}
                 deleteNode={deleteNode}
@@ -426,12 +421,6 @@ const CanvasWithSidebar: React.FC = () => {
                     onConfirm={handleCropComplete}
                 />
             )}
-
-            <Sd2AssetLibraryModal
-                isOpen={isSd2AssetLibraryOpen}
-                isDark={isDark}
-                onClose={() => setIsSd2AssetLibraryOpen(false)}
-            />
 
             <CanvasAssetPickerModal
                 isOpen={!!assetPickerTargetNodeId}

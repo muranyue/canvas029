@@ -2,18 +2,23 @@ import { ModelConfig } from "../types";
 import { constructUrl, fetchThirdParty } from "../network";
 import { uploadImageSourceToImgbb } from "./sd2Assets";
 import { uploadAudioToTmpFiles } from "../../tmpFilesAudio";
+import { checkRoutesStatus, type SD25RouteOption, type SD25RouteProbeResult } from "./sd25";
 
 const HAPPYWAN_DEFAULT_BASE_URL = "https://maxforai.top";
-const HAPPYWAN_DEFAULT_MODEL_ID = "HJ-Happywan";
+export const HAPPYWAN_PRIMARY_MODEL_ID = "HJ-Happywan";
+export const HAPPYWAN_MO_MODEL_ID = "MO-happy-wan";
+const HAPPYWAN_DEFAULT_MODEL_ID = HAPPYWAN_PRIMARY_MODEL_ID;
 const HAPPYWAN_PRIME_DEFAULT_MODEL_ID = "DM-Happywan-prime";
 const HAPPYWAN_DEFAULT_CREATE_ENDPOINT = "/v1/videos";
 const HAPPYWAN_DEFAULT_QUERY_ENDPOINT = "/v1/videos/{task_id}";
 const HAPPYWAN_DEFAULT_DOWNLOAD_ENDPOINT = "/v1/v/{task_id}";
 
 const HAPPYWAN_ALLOWED_RESOLUTIONS = new Set(["480p", "720p", "1080p"]);
+const HAPPYWAN_MO_ALLOWED_RESOLUTIONS = new Set(["720p", "1080p"]);
 const HAPPYWAN_ALLOWED_RATIOS = new Set(["16:9", "9:16", "4:3", "3:4", "1:1", "21:9", "adaptive"]);
 const HAPPYWAN_PRIME_ALLOWED_RATIOS = new Set(["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]);
 const HAPPYWAN_MAX_PROMPT_LENGTH = 25000;
+const HAPPYWAN_MO_MAX_PROMPT_LENGTH = 30000;
 const HAPPYWAN_MAX_IMAGES = 50;
 const HAPPYWAN_MAX_VIDEOS = 10;
 const HAPPYWAN_MAX_AUDIOS = 10;
@@ -26,6 +31,30 @@ const HAPPYWAN_IMAGE_UPLOAD_CONCURRENCY = 4;
 const HAPPYWAN_POLL_INTERVAL_MS = 5000;
 const HAPPYWAN_MAX_POLL_ATTEMPTS = 240;
 const HAPPYWAN_MAX_CONSECUTIVE_POLL_ERRORS = 12;
+
+export const HAPPYWAN_ROUTES: SD25RouteOption[] = [
+    {
+        id: "primary",
+        label: "默认主线路（HJ）",
+        badge: "推荐",
+        modelId: HAPPYWAN_PRIMARY_MODEL_ID,
+        description: "480p/720p/1080p · 4–45秒 · 50图/10视频/10音频 · 支持首尾帧与自适应比例",
+    },
+    {
+        id: "mo",
+        label: "特惠线路（MO）",
+        badge: "视频参考不加价",
+        modelId: HAPPYWAN_MO_MODEL_ID,
+        description: "720p/1080p · 4–45秒 · 50图/10视频/10音频 · 720p ¥3.5 / 1080p ¥5",
+    },
+];
+
+export const checkHappyWanRoutesStatus = async (
+    baseUrl: string,
+    apiKey: string
+): Promise<Record<string, SD25RouteProbeResult>> => {
+    return await checkRoutesStatus(baseUrl, apiKey, HAPPYWAN_ROUTES);
+};
 
 export interface HappyWanMediaInput {
     src: string;
@@ -41,7 +70,11 @@ const generateIdempotencyKey = (): string => {
     return `hw-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
 };
 
-const normalizeHappyWanPrompt = (prompt: string, label: string = "HappyWan"): string => {
+const normalizeHappyWanPrompt = (
+    prompt: string,
+    label: string = "HappyWan",
+    maxLength: number = HAPPYWAN_MAX_PROMPT_LENGTH
+): string => {
     const normalized = String(prompt || "")
         .replace(/@(image|video|audio)\s+(\d+)/gi, (_match, kind: string, index: string) => {
             return `@${kind.toLowerCase()}${index}`;
@@ -54,21 +87,26 @@ const normalizeHappyWanPrompt = (prompt: string, label: string = "HappyWan"): st
     if (!normalized) {
         throw new Error(`${label} prompt is required.`);
     }
-    if (normalized.length > HAPPYWAN_MAX_PROMPT_LENGTH) {
-        throw new Error(`${label} prompt exceeds the ${HAPPYWAN_MAX_PROMPT_LENGTH}-character limit.`);
+    if (normalized.length > maxLength) {
+        throw new Error(`${label} prompt exceeds the ${maxLength}-character limit.`);
     }
     return normalized;
 };
 
-const parseHappyWanDuration = (duration: string): number => {
+const parseHappyWanDuration = (duration: string, defaultSeconds: number = 5): number => {
     const parsed = parseInt(String(duration || "").trim(), 10);
-    if (!Number.isFinite(parsed)) return 5;
+    if (!Number.isFinite(parsed)) return defaultSeconds;
     return Math.min(45, Math.max(4, parsed));
 };
 
 const normalizeHappyWanResolution = (resolution: string): string => {
     const normalized = String(resolution || "").trim().toLowerCase();
     return HAPPYWAN_ALLOWED_RESOLUTIONS.has(normalized) ? normalized : "720p";
+};
+
+const normalizeHappyWanMoResolution = (resolution: string): string => {
+    const normalized = String(resolution || "").trim().toLowerCase();
+    return HAPPYWAN_MO_ALLOWED_RESOLUTIONS.has(normalized) ? normalized : "720p";
 };
 
 const normalizeHappyWanRatio = (aspectRatio: string, allowedRatios: Set<string>): string => {
@@ -214,9 +252,9 @@ const probeItemDuration = async (
 
 const prepareHappyWanInputs = async (
     inputs: HappyWanMediaInput[],
-    options: { label: string; validateDurations: boolean }
+    options: { label: string; validateDurations: boolean; enforceVideoMinSec?: boolean }
 ): Promise<{ images: string[]; videos: string[]; audios: string[] }> => {
-    const { label, validateDurations } = options;
+    const { label, validateDurations, enforceVideoMinSec = true } = options;
     const rawImages: string[] = [];
     const rawVideos: HappyWanMediaInput[] = [];
     const rawAudios: HappyWanMediaInput[] = [];
@@ -253,8 +291,8 @@ const prepareHappyWanInputs = async (
         for (let i = 0; i < videoDurations.length; i++) {
             const d = videoDurations[i];
             if (d === null) continue;
-            if (d < HAPPYWAN_MIN_REF_DURATION_SEC || d > HAPPYWAN_MAX_REF_DURATION_SEC) {
-                throw new Error(`${label} reference video #${i + 1} duration (${d.toFixed(1)}s) must be between ${HAPPYWAN_MIN_REF_DURATION_SEC}s and ${HAPPYWAN_MAX_REF_DURATION_SEC}s.`);
+            if (d < (enforceVideoMinSec ? HAPPYWAN_MIN_REF_DURATION_SEC : 0) || d > HAPPYWAN_MAX_REF_DURATION_SEC) {
+                throw new Error(`${label} reference video #${i + 1} duration (${d.toFixed(1)}s) must be between ${enforceVideoMinSec ? HAPPYWAN_MIN_REF_DURATION_SEC : 0}s and ${HAPPYWAN_MAX_REF_DURATION_SEC}s.`);
             }
             totalVideoSeconds += d;
         }
@@ -567,25 +605,39 @@ export const generateHappyWanVideo = async (
     inputMedia: HappyWanMediaInput[],
     isStartEndMode: boolean = false
 ): Promise<string> => {
-    const normalizedPrompt = normalizeHappyWanPrompt(prompt, "HappyWan");
-    const durationSeconds = parseHappyWanDuration(duration);
-    const normalizedRatio = normalizeHappyWanRatio(aspectRatio, HAPPYWAN_ALLOWED_RATIOS);
-    const normalizedResolution = normalizeHappyWanResolution(resolution);
+    const selectedModelId = String(config.modelId || HAPPYWAN_DEFAULT_MODEL_ID).trim() || HAPPYWAN_DEFAULT_MODEL_ID;
+    const isMoRoute = selectedModelId === HAPPYWAN_MO_MODEL_ID;
+    const routeLabel = isMoRoute ? "HappyWan (MO)" : "HappyWan";
+
+    const normalizedPrompt = normalizeHappyWanPrompt(
+        prompt,
+        routeLabel,
+        isMoRoute ? HAPPYWAN_MO_MAX_PROMPT_LENGTH : HAPPYWAN_MAX_PROMPT_LENGTH
+    );
+    const durationSeconds = parseHappyWanDuration(duration, isMoRoute ? 4 : 5);
+    const normalizedRatio = normalizeHappyWanRatio(
+        aspectRatio,
+        isMoRoute ? HAPPYWAN_PRIME_ALLOWED_RATIOS : HAPPYWAN_ALLOWED_RATIOS
+    );
+    const normalizedResolution = isMoRoute
+        ? normalizeHappyWanMoResolution(resolution)
+        : normalizeHappyWanResolution(resolution);
 
     const { images, videos, audios } = await prepareHappyWanInputs(inputMedia || [], {
-        label: "HappyWan",
+        label: routeLabel,
         validateDurations: true,
+        enforceVideoMinSec: !isMoRoute,
     });
 
     const payload: Record<string, any> = {
-        model: String(config.modelId || HAPPYWAN_DEFAULT_MODEL_ID).trim() || HAPPYWAN_DEFAULT_MODEL_ID,
+        model: selectedModelId,
         prompt: normalizedPrompt,
         duration: durationSeconds,
         aspect_ratio: normalizedRatio,
         resolution: normalizedResolution,
     };
 
-    if (isStartEndMode && images.length > 0) {
+    if (!isMoRoute && isStartEndMode && images.length > 0) {
         payload.first_frame = images[0];
         if (images.length > 1) {
             payload.last_frame = images[images.length - 1];
@@ -597,7 +649,7 @@ export const generateHappyWanVideo = async (
     if (videos.length > 0) payload.videos = videos;
     if (audios.length > 0) payload.audios = audios;
 
-    return await submitAndPollHappyWanTask(config, payload, "HappyWan");
+    return await submitAndPollHappyWanTask(config, payload, routeLabel);
 };
 
 export const generateHappyWanPrimeVideo = async (

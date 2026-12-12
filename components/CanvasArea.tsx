@@ -33,7 +33,6 @@ interface CanvasNodeItemProps {
     handleCrop: (id: string) => void;
     handleMaximize: (id: string, setPreviewMedia: any, media?: { url: string; type: 'image' | 'video' }) => void;
     handleDownload: (id: string) => void;
-    handleUploadToAssetLibrary: (id: string) => void;
     handleToolbarAction: (nodeId: string, action: string) => void;
     handleUpload: (id: string) => void;
     deleteNode: (id: string) => void;
@@ -67,7 +66,6 @@ const CanvasNodeItem = React.memo(({
     handleCrop,
     handleMaximize,
     handleDownload,
-    handleUploadToAssetLibrary,
     handleToolbarAction,
     handleUpload,
     deleteNode,
@@ -134,7 +132,6 @@ const CanvasNodeItem = React.memo(({
             onCrop={handleCrop}
             onMaximize={(id, media) => handleMaximize(id, setPreviewMedia, media)}
             onDownload={handleDownload}
-            onUploadToAssetLibrary={handleUploadToAssetLibrary}
             onDelete={deleteNode}
             onToolbarAction={handleToolbarAction}
             onUpload={handleUpload}
@@ -187,7 +184,6 @@ interface CanvasAreaProps {
     handleCrop: (id: string) => void;
     handleMaximize: (id: string, setPreviewMedia: any) => void;
     handleDownload: (id: string) => void;
-    handleUploadToAssetLibrary: (id: string) => void;
     handleToolbarAction: (nodeId: string, action: string) => void;
     handleUpload: (id: string) => void;
     deleteNode: (id: string) => void;
@@ -239,7 +235,7 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
     draggingNodeIds, tempConnection, suggestedNodes, showMinimap, showColorPicker, nextGroupColor,
     alignmentGuides,
     viewportSize, isDark, onOpenAssetPicker,
-    getInputImages, updateNodeData, handleGenerate, handleCrop, handleMaximize, handleDownload, handleUploadToAssetLibrary,
+    getInputImages, updateNodeData, handleGenerate, handleCrop, handleMaximize, handleDownload,
     handleToolbarAction, handleUpload, deleteNode, setPreviewMedia, setSelectedConnectionId, setShowColorPicker,
     removeConnection, setShowMinimap,
     handleGroupSelection, handleUngroup, handleGroupColorChange, setBulkConnectSourceIds, getSelectionCenter,
@@ -311,7 +307,6 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
     const stableHandleCrop = useStableCallback(handleCrop);
     const stableHandleMaximize = useStableCallback(handleMaximize);
     const stableHandleDownload = useStableCallback(handleDownload);
-    const stableHandleUploadToAssetLibrary = useStableCallback(handleUploadToAssetLibrary);
     const stableHandleToolbarAction = useStableCallback(handleToolbarAction);
     const stableHandleUpload = useStableCallback(handleUpload);
     const stableDeleteNode = useStableCallback(deleteNode);
@@ -445,7 +440,6 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
                             handleCrop={stableHandleCrop}
                             handleMaximize={stableHandleMaximize}
                             handleDownload={stableHandleDownload}
-                            handleUploadToAssetLibrary={stableHandleUploadToAssetLibrary}
                             handleToolbarAction={stableHandleToolbarAction}
                             handleUpload={stableHandleUpload}
                             deleteNode={stableDeleteNode}
@@ -507,7 +501,19 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
                     >
                         <Icons.Maximize2 size={16} />
                     </button>
-                    <input type="range" min="0.2" max="2" step="0.1" value={transform.k} onChange={handleZoom} className="w-20 h-1 accent-lime-500 cursor-pointer" style={{ touchAction: 'auto' }} />
+                    <input
+                        type="range"
+                        min="0.2"
+                        max="2"
+                        step="0.1"
+                        value={transform.k}
+                        onChange={handleZoom}
+                        className={`w-20 cursor-pointer canvas-zoom-slider ${isDark ? 'canvas-zoom-slider-dark' : 'canvas-zoom-slider-light'}`}
+                        style={{
+                            touchAction: 'auto',
+                            '--slider-progress': `${Math.min(100, Math.max(0, ((transform.k - 0.2) / 1.8) * 100))}%`,
+                        } as React.CSSProperties}
+                    />
                     <span className={`text-xs font-mono w-8 text-right ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>{Math.round(transform.k * 100)}%</span>
                 </div>
 

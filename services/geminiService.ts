@@ -2,7 +2,7 @@
 import { MODEL_REGISTRY, getModelConfig, saveModelConfig, registerCustomModel } from "./mode/config";
 import type { ModelConfig } from "./mode/types";
 import { IMAGE_HANDLERS, BananaHandler, Flux2Handler } from "./mode/image/configurations";
-import { VIDEO_HANDLERS, Sora2Handler, KlingStandardHandler } from "./mode/video/configurations";
+import { VIDEO_HANDLERS, KlingStandardHandler } from "./mode/video/configurations";
 import { constructUrl, fetchThirdParty } from "./mode/network";
 import type { NodeInputMedia } from "../types";
 
@@ -64,7 +64,7 @@ export const generateVideo = async (
     inputImages: string[] = [], 
     inputMedia: NodeInputMedia[] = [],
     aspectRatio: string = "16:9", 
-    modelName: string = "Sora2", 
+    modelName: string = "SD 2.5", 
     resolution: string = "720p", 
     size: string = "",
     duration: string = "5s",
@@ -79,12 +79,11 @@ export const generateVideo = async (
     if (!handler) {
         const def = MODEL_REGISTRY[modelName];
         if (def) {
-            if (def.type === 'VIDEO_GEN_FORM') handler = Sora2Handler;
-            else handler = KlingStandardHandler; // Default to Generic Video Gen
+            handler = KlingStandardHandler;
         }
     }
 
-    if (!handler) handler = VIDEO_HANDLERS['Sora2'];
+    if (!handler) handler = VIDEO_HANDLERS['SD 2.5'] || KlingStandardHandler;
 
     const config = getModelConfig(modelName);
     

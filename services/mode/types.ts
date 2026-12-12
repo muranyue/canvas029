@@ -30,6 +30,7 @@ export interface ModelConfig {
     endpoint: string;
     queryEndpoint?: string;
     downloadEndpoint?: string;
+    fallbackEnabled?: boolean;
 }
 
 export interface ImageModelRules {

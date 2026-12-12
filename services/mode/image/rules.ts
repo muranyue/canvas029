@@ -38,6 +38,7 @@ export const IMAGE_MODEL_CAPABILITIES: Record<string, ImageModelRules> = {
     'Flux2': { resolutions: ['1k', '2k'], ratios: DEFAULT_RATIOS },
     'Jmeng 4.5': { resolutions: ['2k', '4k'], ratios: DEFAULT_RATIOS },
     'Jmeng 4': { resolutions: ['2k', '4k'], ratios: DEFAULT_RATIOS },
+    'Seedream 5.5': { resolutions: ['2k'], ratios: ['16:9', '9:16', '21:9'], supportsEdit: true },
     'Midjourney': { resolutions: ['1k'], ratios: DEFAULT_RATIOS },
     'GPT Image 2': { resolutions: ['1k', '2k', '4k'], ratios: GPT_IMAGE_2_RATIOS, supportsEdit: true, qualityOptions: ['low', 'medium', 'high'] },
     'GPT Image 2.5 Flare': { resolutions: ['1k', '2k', '4k'], ratios: GPT_IMAGE_2_RATIOS, supportsEdit: true, qualityOptions: ['low', 'medium', 'high'] },
@@ -108,11 +109,11 @@ export const calculateImageSize = (aspectRatio: string, resolution: string, mode
       }
   }
 
-  const supportsHighRes = ['BananaPro', 'Banana Pro Edit', 'Jmeng 4.5', 'Jmeng 4'].includes(modelName);
+  const supportsHighRes = ['BananaPro', 'Banana Pro Edit', 'Jmeng 4.5', 'Jmeng 4', 'Seedream 5.5'].includes(modelName);
 
   if (supportsHighRes) {
       // Special handling for Jmeng models
-      if (modelName === 'Jmeng 4.5' || modelName === 'Jmeng 4') {
+      if (modelName === 'Jmeng 4.5' || modelName === 'Jmeng 4' || modelName === 'Seedream 5.5') {
           let longEdge = 2560;
           if (resolution === '4k') longEdge = 4096;
 

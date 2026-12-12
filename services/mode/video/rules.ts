@@ -1,7 +1,10 @@
 
 import { VideoModelRules, VideoConstraints } from "../types";
+import { getModelConfig } from "../config";
+import { SD20_HY_MODEL_ID, SD25_AZ_MODEL_ID, SD25_FALLBACK_MODEL_ID, SD25_MF_MODEL_ID } from "./sd25";
+import { HAPPYWAN_MO_MODEL_ID } from "./happywan";
 
-export const videoModels = ['Sora 2', 'Veo 3.1 Fast', 'Veo 3.1 Pro', 'omni-flash', 'Hailuo 2.0', 'Hailuo 2.3', 'Minmax H3', 'Kling O1 Std', 'Kling O1 Pro', 'Jmeng 3.5', 'Kling 2.6 ProNS', 'Kling 2.6 ProYS', 'Kling 2.5 Std', 'Kling 2.5 Pro', 'Wan2.6', 'Wan2.5', 'HappyWan', 'HappyWan Prime', 'Doubao Video', 'Grok video 3', 'Vidu Q2 Pro', 'Vidu Q2 Turbo', 'Vidu Q3', 'Vidu Q3 Pro', 'Vidu Q3 Turbo', 'SD 2.0 Fast', 'SD 2.0 Pro', 'SD 2.5', 'SD 2.5 Fast'];
+export const videoModels = ['Veo 3.1 Fast', 'Veo 3.1 Pro', 'omni-flash', 'Hailuo 2.0', 'Hailuo 2.3', 'Minmax H3', 'Kling O1 Std', 'Kling O1 Pro', 'Jmeng 3.5', 'Kling 2.6 ProNS', 'Kling 2.6 ProYS', 'Kling 2.5 Std', 'Kling 2.5 Pro', 'Wan2.6', 'Wan2.5', 'HappyWan', 'HappyWan Prime', 'Doubao Video', 'Grok video 3', 'Vidu Q2 Pro', 'Vidu Q2 Turbo', 'Vidu Q3', 'Vidu Q3 Pro', 'Vidu Q3 Turbo', 'SD 2.0 Fast', 'SD 2.0', 'SD 2.5', 'SD 2.5 Fast'];
 export const videoDurations = ['1s', '2s', '3s', '4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s', '16s', '25s'];
 const HAPPYWAN_DURATIONS = Array.from({ length: 42 }, (_, index) => `${index + 4}s`);
 const SD25_DURATIONS = Array.from({ length: 27 }, (_, index) => `${index + 4}s`);
@@ -15,15 +18,21 @@ export const getVideoConstraints = (modelName: string, resolution: string | unde
     const isKlingO1 = modelName === 'Kling O1 Std' || modelName === 'Kling O1 Pro';
     const isKlingStd = modelName.includes('Kling 2.');
     const isGrok = modelName === 'Grok Video' || modelName === 'Grok video 3';
-    const isSora = modelName === 'Sora 2';
     const isHappyWan = modelName === 'HappyWan';
+    const isHappyWanMo = isHappyWan && String(getModelConfig('HappyWan').modelId || '').trim() === HAPPYWAN_MO_MODEL_ID;
     const isHappyWanPrime = modelName === 'HappyWan Prime';
     const isWan = !isHappyWan && !isHappyWanPrime && modelName.includes('Wan');
     const isVidu = modelName.startsWith('Vidu');
     const isViduQ3 = modelName === 'Vidu Q3' || modelName === 'Vidu Q3 Pro' || modelName === 'Vidu Q3 Turbo';
     const isViduQ2 = modelName === 'Vidu Q2 Pro' || modelName === 'Vidu Q2 Turbo';
-    const isSD2 = modelName === 'SD 2.0 Fast' || modelName === 'SD 2.0 Pro';
+    const isSD2 = modelName === 'SD 2.0';
+    const isSD2Hy = isSD2 && String(getModelConfig('SD 2.0').modelId || '').trim() === SD20_HY_MODEL_ID;
+    const isSD2Fast = modelName === 'SD 2.0 Fast';
     const isSD25 = modelName === 'SD 2.5';
+    const sd25ModelId = isSD25 ? String(getModelConfig('SD 2.5').modelId || '').trim() : '';
+    const isSD25Fallback = isSD25 && sd25ModelId === SD25_FALLBACK_MODEL_ID;
+    const isSD25Az = isSD25 && sd25ModelId === SD25_AZ_MODEL_ID;
+    const isSD25Mf = isSD25 && sd25ModelId === SD25_MF_MODEL_ID;
     const isSD25Fast = modelName === 'SD 2.5 Fast';
 
     let resOptions = ['480p', '720p', '1080p'];
@@ -80,13 +89,11 @@ export const getVideoConstraints = (modelName: string, resolution: string | unde
         disabledRatios = [];
         const allowed = ['6s', '10s'];
         disabledDurations = videoDurations.filter(d => !allowed.includes(d));
-    } else if (isSora) {
-        // Sora 2: 720p (small), 1080p (large). Ratios 16:9, 9:16. Duration 10s, 15s.
+    } else if (isHappyWanMo) {
         resOptions = ['720p', '1080p'];
         disabledRes = ['480p'];
-        disabledRatios = ['1:1', '3:4', '4:3'];
-        const allowed = ['10s', '15s'];
-        disabledDurations = videoDurations.filter(d => !allowed.includes(d));
+        disabledRatios = ['adaptive'];
+        disabledDurations = [];
     } else if (isHappyWan) {
         resOptions = ['480p', '720p', '1080p'];
         disabledRes = [];
@@ -117,19 +124,41 @@ export const getVideoConstraints = (modelName: string, resolution: string | unde
         disabledRatios = ['3:4', '4:3'];
         const allowed = ['1s', '2s', '3s', '4s', '5s', '6s', '7s', '8s', '9s', '10s'];
         disabledDurations = videoDurations.filter(d => !allowed.includes(d));
+    } else if (isSD2Hy) {
+        resOptions = ['720p'];
+        disabledRes = ['480p', '1080p', '4K'];
+        disabledRatios = ['4:3', '3:4', '21:9'];
+        const allowed = ['4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s'];
+        disabledDurations = videoDurations.filter(d => !allowed.includes(d));
     } else if (isSD2) {
-        // SD 2.0: 480p/720p/1080p. Ratios include adaptive. Duration 4-15s.
-        resOptions = ['480p', '720p', '1080p'];
+        resOptions = ['480p', '720p', '1080p', '4K'];
         disabledRes = [];
         disabledRatios = [];
         const allowed = ['4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s'];
         disabledDurations = videoDurations.filter(d => !allowed.includes(d));
-    } else if (isSD25) {
-        resOptions = ['720p'];
+    } else if (isSD2Fast) {
+        // SD 2.0 Fast (HJ-seedance-2.0-fast): 480p/720p, ratios incl. auto, duration 4-15s.
+        resOptions = ['480p', '720p'];
         disabledRes = [];
+        disabledRatios = [];
+        const allowed = ['4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s'];
+        disabledDurations = videoDurations.filter(d => !allowed.includes(d));
+    } else if (isSD25Fallback) {
+        resOptions = ['720p'];
+        disabledRes = ['480p', '1080p'];
         disabledRatios = [];
         const requiresMin5s = inputCount > 9 || hasAudioOrVideoInput;
         disabledDurations = requiresMin5s ? ['4s'] : [];
+    } else if (isSD25Az) {
+        resOptions = ['720p'];
+        disabledRes = ['480p', '1080p'];
+        disabledRatios = [];
+        disabledDurations = [];
+    } else if (isSD25) {
+        resOptions = ['480p', '720p', '1080p'];
+        disabledRes = [];
+        disabledRatios = [];
+        disabledDurations = [];
     } else if (isSD25Fast) {
         resOptions = ['480p', '720p'];
         disabledRes = [];
@@ -148,15 +177,21 @@ export const getAutoCorrectedVideoSettings = (modelName: string, resolution: str
     const isKlingO1 = modelName === 'Kling O1 Std' || modelName === 'Kling O1 Pro';
     const isKlingStd = modelName.includes('Kling 2.');
     const isGrok = modelName === 'Grok Video' || modelName === 'Grok video 3';
-    const isSora = modelName === 'Sora 2';
     const isHappyWan = modelName === 'HappyWan';
+    const isHappyWanMo = isHappyWan && String(getModelConfig('HappyWan').modelId || '').trim() === HAPPYWAN_MO_MODEL_ID;
     const isHappyWanPrime = modelName === 'HappyWan Prime';
     const isWan = !isHappyWan && !isHappyWanPrime && modelName.includes('Wan');
     const isVidu = modelName.startsWith('Vidu');
     const isViduQ3 = modelName === 'Vidu Q3' || modelName === 'Vidu Q3 Pro' || modelName === 'Vidu Q3 Turbo';
     const isViduQ2 = modelName === 'Vidu Q2 Pro' || modelName === 'Vidu Q2 Turbo';
-    const isSD2 = modelName === 'SD 2.0 Fast' || modelName === 'SD 2.0 Pro';
+    const isSD2 = modelName === 'SD 2.0';
+    const isSD2Hy = isSD2 && String(getModelConfig('SD 2.0').modelId || '').trim() === SD20_HY_MODEL_ID;
+    const isSD2Fast = modelName === 'SD 2.0 Fast';
     const isSD25 = modelName === 'SD 2.5';
+    const sd25ModelId = isSD25 ? String(getModelConfig('SD 2.5').modelId || '').trim() : '';
+    const isSD25Fallback = isSD25 && sd25ModelId === SD25_FALLBACK_MODEL_ID;
+    const isSD25Az = isSD25 && sd25ModelId === SD25_AZ_MODEL_ID;
+    const isSD25Mf = isSD25 && sd25ModelId === SD25_MF_MODEL_ID;
     const isSD25Fast = modelName === 'SD 2.5 Fast';
     
     let updates: { resolution?: string, duration?: string, aspectRatio?: string } = {};
@@ -189,9 +224,9 @@ export const getAutoCorrectedVideoSettings = (modelName: string, resolution: str
     } else if (isGrok) {
         if (!['720p', '1080p'].includes(resolution || '')) updates.resolution = '720p';
         if (!['6s', '10s'].includes(duration || '')) updates.duration = '6s';
-    } else if (isSora) {
-        if (!['10s', '15s'].includes(duration || '')) updates.duration = '10s';
-        if (resolution === '480p') updates.resolution = '720p';
+    } else if (isHappyWanMo) {
+        if (!['720p', '1080p'].includes(resolution || '')) updates.resolution = '720p';
+        if (!HAPPYWAN_DURATIONS.includes(duration || '')) updates.duration = '4s';
     } else if (isHappyWan) {
         if (!['480p', '720p', '1080p'].includes(resolution || '')) updates.resolution = '720p';
         if (!HAPPYWAN_DURATIONS.includes(duration || '')) updates.duration = '5s';
@@ -207,10 +242,16 @@ export const getAutoCorrectedVideoSettings = (modelName: string, resolution: str
     } else if (isViduQ2 || isVidu) {
         if (resolution === '480p') updates.resolution = '720p';
         if (!['1s', '2s', '3s', '4s', '5s', '6s', '7s', '8s', '9s', '10s'].includes(duration || '')) updates.duration = '5s';
+    } else if (isSD2Hy) {
+        if (resolution !== '720p') updates.resolution = '720p';
+        if (!['4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s'].includes(duration || '')) updates.duration = '4s';
     } else if (isSD2) {
-        if (!['480p', '720p', '1080p'].includes(resolution || '')) updates.resolution = '720p';
+        if (!['480p', '720p', '1080p', '4K'].includes(resolution || '')) updates.resolution = '480p';
+        if (!['4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s'].includes(duration || '')) updates.duration = '4s';
+    } else if (isSD2Fast) {
+        if (!['480p', '720p'].includes(resolution || '')) updates.resolution = '720p';
         if (!['4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s'].includes(duration || '')) updates.duration = '5s';
-    } else if (isSD25) {
+    } else if (isSD25Fallback) {
         if (resolution !== '720p') updates.resolution = '720p';
         const requiresMin5s = inputCount > 9 || hasAudioOrVideoInput;
         const parsed = parseInt(String(duration || ''), 10);
@@ -219,6 +260,15 @@ export const getAutoCorrectedVideoSettings = (modelName: string, resolution: str
         } else if (requiresMin5s && parsed < 5) {
             updates.duration = '5s';
         }
+    } else if (isSD25Az) {
+        if (resolution !== '720p') updates.resolution = '720p';
+        if (!SD25_DURATIONS.includes(duration || '')) updates.duration = '5s';
+    } else if (isSD25Mf) {
+        if (!['480p', '720p', '1080p'].includes(resolution || '')) updates.resolution = '480p';
+        if (!SD25_DURATIONS.includes(duration || '')) updates.duration = '4s';
+    } else if (isSD25) {
+        if (!['480p', '720p', '1080p'].includes(resolution || '')) updates.resolution = '720p';
+        if (!SD25_DURATIONS.includes(duration || '')) updates.duration = '5s';
     } else if (isSD25Fast) {
         if (!['480p', '720p'].includes(resolution || '')) updates.resolution = '480p';
         if (!SD25_DURATIONS.includes(duration || '')) updates.duration = '5s';

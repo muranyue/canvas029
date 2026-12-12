@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, us
 import { createPortal } from 'react-dom';
 import { NodeInputMedia } from '../../../types';
 import { Icons } from '../../Icons';
-import { type Sd2AssetItem } from '../../../services/mode/video/sd2Assets';
 import { PromptExpandModal } from './PromptExpandModal';
 
 export interface RichPromptEditorHandle {
@@ -19,7 +18,6 @@ export interface RichPromptEditorProps {
     expandTitle?: string;
     isDark: boolean;
     inputs?: NodeInputMedia[];
-    assetLibrary?: Sd2AssetItem[];
 }
 
 interface ConnectedMediaItem {
@@ -70,19 +68,6 @@ const escapeHtml = (str: string): string =>
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
-
-const getSdAssetPreviewUrl = (asset: Sd2AssetItem): string => {
-    const type = String(asset.assetType || '').toLowerCase();
-    const candidates =
-        type === 'image'
-            ? [asset.localPreviewUrl, asset.previewUrl, asset.sourceUrl]
-            : [asset.localPreviewUrl, asset.previewUrl];
-    for (const candidate of candidates) {
-        const value = String(candidate || '').trim();
-        if (value) return value;
-    }
-    return '';
-};
 
 const extractMentionAtCursor = (
     prompt: string,
@@ -283,7 +268,6 @@ export const RichPromptEditor = React.forwardRef<RichPromptEditorHandle, RichPro
     expandTitle = 'Edit prompt',
     isDark,
     inputs = [],
-    assetLibrary = [],
 }, ref) => {
     const wrapperRef = useRef<HTMLDivElement>(null);
     const divRef = useRef<HTMLDivElement>(null);
@@ -364,22 +348,10 @@ export const RichPromptEditor = React.forwardRef<RichPromptEditorHandle, RichPro
         return map;
     }, [connectedItems]);
 
-    const assetLookup = useMemo(() => {
-        const map = new Map<string, Sd2AssetItem>();
-        for (const item of assetLibrary) {
-            const key = String(item.assetId || '').trim().toLowerCase();
-            if (key && !map.has(key)) {
-                map.set(key, item);
-            }
-        }
-        return map;
-    }, [assetLibrary]);
-
     const mediaSignature = useMemo(() => {
         const connSig = connectedItems.map((i) => `${i.refKey}:${i.label}:${i.src}`).join('|');
-        const assetSig = assetLibrary.map((a) => `${a.assetId}:${getSdAssetPreviewUrl(a)}`).join('|');
-        return `${isDark ? 'd' : 'l'}::${connSig}::${assetSig}`;
-    }, [assetLibrary, connectedItems, isDark]);
+        return `${isDark ? 'd' : 'l'}::${connSig}`;
+    }, [connectedItems, isDark]);
 
     const createMediaChipHtml = useCallback((rawToken: string): string => {
         const parsed = parseCanonicalRef(rawToken);
@@ -424,29 +396,9 @@ export const RichPromptEditor = React.forwardRef<RichPromptEditorHandle, RichPro
         return `<span class="inline-flex items-center gap-1.5 h-8 px-2.5 mx-1 rounded-lg border text-[13px] leading-none font-medium align-middle select-none chip cursor-pointer transition-colors ${pillClass}" contenteditable="false" data-value="${safeToken}" data-ref-key="${safeRefKey}" title="${label}">${audioSvg}<span class="max-w-[120px] truncate pointer-events-none">${label}</span><span class="text-[11px] opacity-70 font-semibold pointer-events-none">${badge}</span></span>\u200B`;
     }, [isDark, refLookup]);
 
-    const createAssetChipHtml = useCallback((text: string): string => {
-        const safeToken = escapeHtml(text);
-        const assetId = String(text || '').replace(/^asset:\/\//i, '').trim();
-        const asset = assetLookup.get(assetId.toLowerCase());
-        const previewUrl = asset ? getSdAssetPreviewUrl(asset) : '';
-        const safeAssetId = escapeHtml(assetId);
-        const safePreviewUrl = previewUrl ? escapeHtml(previewUrl) : '';
-        const boxClass = isDark
-            ? 'bg-[#18181B] border-lime-500/35 hover:border-lime-400/80'
-            : 'bg-lime-50 border-lime-300 hover:border-lime-500';
-        const thumbHtml = previewUrl
-            ? `<img src="${safePreviewUrl}" alt="" draggable="false" class="w-full h-full object-cover pointer-events-none" />`
-            : '<span class="text-[8px] font-bold text-zinc-400 pointer-events-none">ASSET</span>';
-
-        return `<span class="inline-flex items-center justify-center w-8 h-8 mx-1 rounded-lg border overflow-hidden align-middle select-none chip cursor-zoom-in transition-colors ${boxClass}" contenteditable="false" data-value="${safeToken}" data-asset-id="${safeAssetId}" data-preview-url="${safePreviewUrl}">${thumbHtml}</span>\u200B`;
-    }, [assetLookup, isDark]);
-
     const createChipHtml = useCallback((text: string): string => {
-        if (text.toLowerCase().startsWith('asset://')) {
-            return createAssetChipHtml(text);
-        }
         return createMediaChipHtml(text);
-    }, [createAssetChipHtml, createMediaChipHtml]);
+    }, [createMediaChipHtml]);
 
     useEffect(() => {
         draftValueRef.current = draftValue;
@@ -490,10 +442,10 @@ export const RichPromptEditor = React.forwardRef<RichPromptEditorHandle, RichPro
 
     const parseTextToHtml = useCallback((text: string) => {
         if (!text) return '';
-        const regex = /(asset:\/\/[^\s]+|@(?:image|video|audio)\s*\d+)/gi;
+        const regex = /(@(?:image|video|audio)\s*\d+)/gi;
 
         return text.split(regex).map((part) => {
-            if (/^asset:\/\/[^\s]+$/i.test(part) || /^@(?:image|video|audio)\s*\d+$/i.test(part)) {
+            if (/^@(?:image|video|audio)\s*\d+$/i.test(part)) {
                 return createChipHtml(part);
             }
             return escapeHtml(part);
@@ -620,7 +572,7 @@ export const RichPromptEditor = React.forwardRef<RichPromptEditorHandle, RichPro
             if (divRef.current) {
                 divRef.current.focus();
                 window.setTimeout(() => {
-                    if (text.startsWith('@') || text.toLowerCase().startsWith('asset://')) {
+                    if (text.startsWith('@')) {
                         insertAtCursor(createChipHtml(text), true);
                     } else {
                         insertAtCursor(text, false);
@@ -656,17 +608,6 @@ export const RichPromptEditor = React.forwardRef<RichPromptEditorHandle, RichPro
                 .some((field) => field.toLowerCase().includes(q))
         );
     }, [connectedItems, mentionState]);
-
-    const filteredSdAssets = useMemo(() => {
-        if (!mentionState || assetLibrary.length === 0) return [];
-        const q = mentionState.query.trim().toLowerCase();
-        if (!q) return assetLibrary;
-        return assetLibrary.filter((item) =>
-            [item.assetId, item.localFileName, item.assetType, item.status]
-                .map((v) => String(v || '').toLowerCase())
-                .some((v) => v.includes(q))
-        );
-    }, [assetLibrary, mentionState]);
 
     const applyMentionReplacement = useCallback((replacementToken: string) => {
         const current = normalizePromptInput(divRef.current ? getPlainText(divRef.current) : draftValueRef.current);
@@ -875,7 +816,7 @@ export const RichPromptEditor = React.forwardRef<RichPromptEditorHandle, RichPro
 
         const handleMouseOver = (event: MouseEvent) => {
             const target = event.target instanceof HTMLElement ? event.target : null;
-            const chip = target?.closest('.chip[data-ref-key], .chip[data-asset-id]') as HTMLElement | null;
+            const chip = target?.closest('.chip[data-ref-key]') as HTMLElement | null;
             if (!chip) return;
 
             cancelHideHover();
@@ -912,25 +853,12 @@ export const RichPromptEditor = React.forwardRef<RichPromptEditorHandle, RichPro
                         anchorRect,
                     });
                 }
-                return;
-            }
-
-            const assetUrl = String(chip.dataset.previewUrl || '').trim();
-            const assetId = String(chip.dataset.assetId || '').trim();
-            if (assetUrl) {
-                setHoverPreview({
-                    kind: 'image',
-                    url: assetUrl,
-                    label: assetId || '资产预览',
-                    badge: 'ASSET',
-                    anchorRect,
-                });
             }
         };
 
         const handleMouseOut = (event: MouseEvent) => {
             const target = event.target instanceof HTMLElement ? event.target : null;
-            const chip = target?.closest('.chip[data-ref-key], .chip[data-asset-id]') as HTMLElement | null;
+            const chip = target?.closest('.chip[data-ref-key]') as HTMLElement | null;
             if (!chip) return;
             const related = event.relatedTarget instanceof HTMLElement ? event.relatedTarget : null;
             if (related && chip.contains(related)) return;
@@ -958,7 +886,7 @@ export const RichPromptEditor = React.forwardRef<RichPromptEditorHandle, RichPro
     }, [hoverPreview]);
 
     const textColor = isDark ? 'text-zinc-100' : 'text-gray-900';
-    const hasMentionOptions = filteredConnected.length > 0 || filteredSdAssets.length > 0;
+    const hasMentionOptions = filteredConnected.length > 0;
 
     return (
         <div
@@ -1111,49 +1039,6 @@ export const RichPromptEditor = React.forwardRef<RichPromptEditorHandle, RichPro
                                 );
                             })}
 
-                            {filteredSdAssets.length > 0 && (
-                                <div className={`pt-1.5 mt-1 border-t ${isDark ? 'border-white/[0.07]' : 'border-gray-100'}`}>
-                                    <div className={`px-2 py-1 text-[10px] font-semibold uppercase tracking-wide ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>
-                                        SD 2.0 资产库
-                                    </div>
-                                    <div className="grid grid-cols-4 gap-1.5 p-1">
-                                        {filteredSdAssets.map((asset) => (
-                                            <button
-                                                key={asset.assetId}
-                                                type="button"
-                                                onMouseDown={(e) => {
-                                                    e.preventDefault();
-                                                    e.stopPropagation();
-                                                }}
-                                                onClick={() => applyMentionReplacement(`asset://${asset.assetId}`)}
-                                                onTouchEnd={(e) => {
-                                                    e.preventDefault();
-                                                    e.stopPropagation();
-                                                    applyMentionReplacement(`asset://${asset.assetId}`);
-                                                }}
-                                                className={`relative aspect-square rounded-lg overflow-hidden border transition-all ${
-                                                    isDark ? 'bg-zinc-800 border-zinc-700 hover:border-lime-400/70' : 'bg-gray-100 border-gray-200 hover:border-lime-500'
-                                                }`}
-                                                title={asset.localFileName || asset.assetId}
-                                                data-interactive="true"
-                                            >
-                                                {getSdAssetPreviewUrl(asset) ? (
-                                                    <img
-                                                        src={getSdAssetPreviewUrl(asset)}
-                                                        alt="asset"
-                                                        className="w-full h-full object-cover"
-                                                        loading="lazy"
-                                                    />
-                                                ) : (
-                                                    <div className="w-full h-full flex items-center justify-center text-zinc-500">
-                                                        <Icons.Image size={14} />
-                                                    </div>
-                                                )}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
                         </div>
                     ) : (
                         <div className={`px-3 py-3 text-xs ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>

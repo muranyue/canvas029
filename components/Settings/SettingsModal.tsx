@@ -1,8 +1,28 @@
 
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Icons } from '../Icons';
 import { MODEL_REGISTRY, getModelConfig, saveModelConfig, ModelConfig, registerCustomModel } from '../../services/geminiService';
 import { BrandIcon } from '../modelIcons';
+import {
+    SD20_ROUTES,
+    SD20_PRIMARY_MODEL_ID,
+    SD20_HY_MODEL_ID,
+    SD25_ROUTES,
+    SD25_PRIMARY_MODEL_ID,
+    SD25_MF_MODEL_ID,
+    SD25_AZ_MODEL_ID,
+    SD25_FALLBACK_MODEL_ID,
+    checkSD20RoutesStatus,
+    checkSD25RoutesStatus,
+    type SD25RouteOption,
+    type SD25RouteProbeResult,
+} from '../../services/mode/video/sd25';
+import {
+    HAPPYWAN_ROUTES,
+    HAPPYWAN_PRIMARY_MODEL_ID,
+    HAPPYWAN_MO_MODEL_ID,
+    checkHappyWanRoutesStatus,
+} from '../../services/mode/video/happywan';
 
 interface SettingsModalProps {
     isOpen: boolean;
@@ -21,7 +41,7 @@ const getProvider = (key: string, name: string): string => {
     if (lowerKey.includes('banana') || lowerKey.includes('gemini') || lowerKey.includes('veo') || lowerName.includes('veo') || lowerName.includes('gemini')) return 'Google Gemini';
     
     // ByteDance (formerly Jmeng) - Jmeng 4.5, 3.5, 4
-    if (lowerName.includes('jmeng') || lowerKey.includes('doubao') || lowerKey.includes('seedance') || lowerKey.includes('jimeng') || lowerKey.includes('即梦') || lowerName.includes('sd 2.') || lowerKey.includes('sd 2.')) return 'ByteDance';
+    if (lowerName.includes('jmeng') || lowerKey.includes('doubao') || lowerKey.includes('seedance') || lowerKey.includes('seedream') || lowerName.includes('seedream') || lowerKey.includes('jimeng') || lowerKey.includes('即梦') || lowerName.includes('sd 2.') || lowerKey.includes('sd 2.')) return 'ByteDance';
     
     // Vidu - Vidu Q2 Pro, Turbo
     if (lowerName.includes('vidu') || lowerKey.includes('vidu') || lowerKey.includes('q2-')) return 'Vidu';
@@ -32,8 +52,8 @@ const getProvider = (key: string, name: string): string => {
     // Kling AI
     if (lowerKey.includes('kling') || lowerKey.includes('可灵') || lowerName.includes('kling')) return 'Kling AI';
     
-    // OpenAI (Sora)
-    if (lowerKey.includes('sora') || lowerName.includes('sora') || lowerKey.includes('gpt') || lowerName.includes('gpt')) return 'OpenAI';
+    // OpenAI (GPT)
+    if (lowerKey.includes('gpt') || lowerName.includes('gpt')) return 'OpenAI';
     
     // Midjourney
     if (lowerKey.includes('mj') || lowerName.includes('midjourney')) return 'Midjourney';
@@ -64,6 +84,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
     // Refresh trigger
     const [registryTick, setRegistryTick] = useState(0);
 
+    // Multi-route health probe state (SD 2.5 / SD 2.0)
+    const [sd25RouteStatus, setSd25RouteStatus] = useState<Record<string, SD25RouteProbeResult>>({});
+    const [isCheckingSd25Routes, setIsCheckingSd25Routes] = useState(false);
+    const sd25ProbeSeqRef = useRef(0);
+    const configsRef = useRef<Record<string, ModelConfig>>({});
+    configsRef.current = configs;
+
     // File Input Ref for Import
     const configInputRef = useRef<HTMLInputElement>(null);
 
@@ -78,6 +105,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                 endpoint: current.endpoint || '',
                 queryEndpoint: current.queryEndpoint || '',
                 downloadEndpoint: current.downloadEndpoint || '',
+                ...(typeof current.fallbackEnabled === 'boolean' ? { fallbackEnabled: current.fallbackEnabled } : {}),
             };
         });
         return snapshot;
@@ -92,8 +120,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
             endpoint: typeof raw?.endpoint === 'string' ? raw.endpoint : fallback.endpoint,
             queryEndpoint: typeof raw?.queryEndpoint === 'string' ? raw.queryEndpoint : (fallback.queryEndpoint || ''),
             downloadEndpoint: typeof raw?.downloadEndpoint === 'string' ? raw.downloadEndpoint : (fallback.downloadEndpoint || ''),
+            ...(typeof raw?.fallbackEnabled === 'boolean' ? { fallbackEnabled: raw.fallbackEnabled } : {}),
         };
     };
+
+    const handleCheckModelRoutes = useCallback(async (
+        modelKey: 'SD 2.5' | 'SD 2.0' | 'HappyWan',
+        overrideBaseUrl?: string,
+        overrideKey?: string
+    ) => {
+        const targetRoutes: SD25RouteOption[] =
+            modelKey === 'SD 2.0'
+                ? SD20_ROUTES
+                : modelKey === 'HappyWan'
+                    ? HAPPYWAN_ROUTES
+                    : SD25_ROUTES;
+        const modelConfig = configsRef.current[modelKey] || getModelConfig(modelKey);
+        const targetBaseUrl = overrideBaseUrl ?? modelConfig.baseUrl;
+        const targetKey = overrideKey ?? modelConfig.key;
+        const seq = ++sd25ProbeSeqRef.current;
+
+        const checkingMap: Record<string, SD25RouteProbeResult> = {};
+        targetRoutes.forEach((route) => {
+            checkingMap[route.modelId] = {
+                modelId: route.modelId,
+                status: 'checking',
+                message: '检测中...',
+            };
+        });
+        setIsCheckingSd25Routes(true);
+        setSd25RouteStatus(checkingMap);
+
+        try {
+            const results =
+                modelKey === 'SD 2.0'
+                    ? await checkSD20RoutesStatus(targetBaseUrl, targetKey)
+                    : modelKey === 'HappyWan'
+                        ? await checkHappyWanRoutesStatus(targetBaseUrl, targetKey)
+                        : await checkSD25RoutesStatus(targetBaseUrl, targetKey);
+            if (sd25ProbeSeqRef.current === seq) {
+                setSd25RouteStatus(results);
+            }
+        } finally {
+            if (sd25ProbeSeqRef.current === seq) {
+                setIsCheckingSd25Routes(false);
+            }
+        }
+    }, []);
 
     // Load configs when opening
     useEffect(() => {
@@ -105,6 +178,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
             setConfigs(newConfigs);
         }
     }, [isOpen, registryTick]);
+
+    // Auto-check routes when opening multi-route model settings with a configured key
+    useEffect(() => {
+        if (!isOpen || (editingModelKey !== 'SD 2.5' && editingModelKey !== 'SD 2.0' && editingModelKey !== 'HappyWan')) return;
+        const current = configsRef.current[editingModelKey] || getModelConfig(editingModelKey);
+        if (current?.key?.trim()) {
+            handleCheckModelRoutes(editingModelKey, current.baseUrl, current.key);
+        } else {
+            setSd25RouteStatus({});
+        }
+    }, [isOpen, editingModelKey, handleCheckModelRoutes]);
 
     // Group models
     const groupedModels = useMemo(() => {
@@ -128,7 +212,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         return a.localeCompare(b);
     });
 
-    const updateConfig = (modelName: string, field: keyof ModelConfig, value: string) => {
+    const updateConfig = <K extends keyof ModelConfig>(modelName: string, field: K, value: ModelConfig[K]) => {
         setConfigs(prev => ({
             ...prev,
             [modelName]: { ...prev[modelName], [field]: value }
@@ -152,7 +236,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
     const confirmCreation = () => {
         if (!newModelName || !newModelId || !newModelType) return;
         
-        const strategyType = newModelType === 'IMAGE' ? 'IMAGE_GEN' : 'VIDEO_GEN_FORM'; 
+        const strategyType = newModelType === 'IMAGE' ? 'IMAGE_GEN' : 'VIDEO_GEN_STD'; 
         
         registerCustomModel(newModelName, {
             id: newModelId,
@@ -288,7 +372,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                     </button>
                     <div>
                         <h2 className={`text-lg font-bold ${textMain}`}>{def.name}</h2>
-                        <p className={`text-xs font-mono ${textSub}`}>{def.id}</p>
+                        <p className={`text-xs font-mono ${textSub}`}>{config.modelId || def.id}</p>
                     </div>
                  </div>
 
@@ -317,6 +401,151 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                         />
                      </div>
                      
+                     {(editingModelKey === 'SD 2.5' || editingModelKey === 'SD 2.0' || editingModelKey === 'HappyWan') && (() => {
+                        const isSD25Editing = editingModelKey === 'SD 2.5';
+                        const isSD20Editing = editingModelKey === 'SD 2.0';
+                        const routeOptions = isSD20Editing
+                            ? SD20_ROUTES
+                            : editingModelKey === 'HappyWan'
+                                ? HAPPYWAN_ROUTES
+                                : SD25_ROUTES;
+                        const defaultRouteModelId = isSD20Editing
+                            ? SD20_PRIMARY_MODEL_ID
+                            : editingModelKey === 'HappyWan'
+                                ? HAPPYWAN_PRIMARY_MODEL_ID
+                                : SD25_PRIMARY_MODEL_ID;
+                        return (
+                        <div className={`p-4 rounded-xl border space-y-3 ${isDark ? 'bg-black/25 border-zinc-800' : 'bg-gray-50/90 border-gray-200'}`}>
+                            <div className="flex items-center justify-between gap-2">
+                                <div>
+                                    <div className={`text-xs font-bold ${textMain}`}>线路切换与状态检测</div>
+                                    <p className={`text-[11px] mt-0.5 ${textSub}`}>
+                                        同一模型内自由切换可用线路，检测请求仅查询 `/v1/models` 不消耗额度
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => handleCheckModelRoutes(editingModelKey, config.baseUrl, config.key)}
+                                    disabled={isCheckingSd25Routes}
+                                    className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border flex items-center gap-1.5 shrink-0 transition-colors ${
+                                        isCheckingSd25Routes
+                                            ? (isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-400 cursor-wait' : 'bg-gray-100 border-gray-200 text-gray-400 cursor-wait')
+                                            : (isDark ? 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-700 text-lime-400' : 'bg-white hover:bg-lime-50 border-gray-200 hover:border-lime-300 text-lime-700 shadow-sm')
+                                    }`}
+                                >
+                                    {isCheckingSd25Routes
+                                        ? <Icons.Loader2 size={12} className="animate-spin" />
+                                        : <Icons.Zap size={12} />}
+                                    <span>{isCheckingSd25Routes ? '检测中...' : '检测线路状态'}</span>
+                                </button>
+                            </div>
+
+                            <div className={`grid grid-cols-1 gap-2.5 ${routeOptions.length === 3 ? 'md:grid-cols-3' : 'md:grid-cols-2'}`}>
+                                {routeOptions.map((route) => {
+                                    const activeModelId = String(config.modelId || defaultRouteModelId).trim() || defaultRouteModelId;
+                                    const isSelectedRoute = activeModelId === route.modelId;
+                                    const probe = sd25RouteStatus[route.modelId];
+
+                                    const statusDotClass = !probe || probe.status === 'idle'
+                                        ? (isDark ? 'bg-zinc-600' : 'bg-gray-300')
+                                        : probe.status === 'checking'
+                                            ? 'bg-sky-400 animate-pulse'
+                                            : probe.status === 'available'
+                                                ? 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.55)]'
+                                                : probe.status === 'unauthorized'
+                                                    ? 'bg-amber-500'
+                                                    : 'bg-rose-500';
+
+                                    const statusTextClass = !probe || probe.status === 'idle'
+                                        ? textSub
+                                        : probe.status === 'checking'
+                                            ? (isDark ? 'text-sky-400' : 'text-sky-600')
+                                            : probe.status === 'available'
+                                                ? (isDark ? 'text-emerald-400' : 'text-emerald-600')
+                                                : probe.status === 'unauthorized'
+                                                    ? (isDark ? 'text-amber-400' : 'text-amber-600')
+                                                    : (isDark ? 'text-rose-400' : 'text-rose-600');
+
+                                    const statusLabel = !probe || probe.status === 'idle'
+                                        ? (config.key?.trim() ? '点击右侧按钮检测状态' : '请先填写 API Key')
+                                        : probe.message;
+
+                                    return (
+                                        <button
+                                            key={route.id}
+                                            type="button"
+                                            onClick={() => updateConfig(editingModelKey, 'modelId', route.modelId)}
+                                            className={`text-left p-3 rounded-xl border transition-all flex flex-col justify-between gap-2 ${
+                                                isSelectedRoute
+                                                    ? (isDark ? 'bg-lime-500/10 border-lime-500/60 shadow-[0_0_0_1px_rgba(132,204,22,0.25)]' : 'bg-lime-50/80 border-lime-500 shadow-sm')
+                                                    : (isDark ? 'bg-[#18181b]/80 border-zinc-800 hover:border-zinc-600' : 'bg-white border-gray-200 hover:border-gray-300')
+                                            }`}
+                                        >
+                                            <div className="space-y-1">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <div className="flex items-center gap-1.5 min-w-0">
+                                                        <span className={`text-xs font-bold truncate ${textMain}`}>{route.label}</span>
+                                                        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
+                                                            route.id === 'primary'
+                                                                ? (isDark ? 'bg-lime-500/15 text-lime-400 border-lime-500/30' : 'bg-lime-100 text-lime-700 border-lime-200')
+                                                                : route.id === 'mo'
+                                                                    ? (isDark ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : 'bg-emerald-50 text-emerald-700 border-emerald-200')
+                                                                    : route.id === 'mf'
+                                                                        ? (isDark ? 'bg-purple-500/15 text-purple-400 border-purple-500/30' : 'bg-purple-50 text-purple-700 border-purple-200')
+                                                                        : route.id === 'official' || route.id === 'hy'
+                                                                            ? (isDark ? 'bg-sky-500/15 text-sky-400 border-sky-500/30' : 'bg-sky-50 text-sky-700 border-sky-200')
+                                                                            : (isDark ? 'bg-zinc-800 text-zinc-300 border-zinc-700' : 'bg-gray-100 text-gray-600 border-gray-200')
+                                                        }`}>
+                                                            {route.badge}
+                                                        </span>
+                                                    </div>
+                                                    {isSelectedRoute && (
+                                                        <span className={`inline-flex items-center gap-1 text-[10px] font-bold shrink-0 ${isDark ? 'text-lime-400' : 'text-lime-700'}`}>
+                                                            <Icons.Check size={12} />
+                                                            当前使用
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <div className={`text-[11px] font-mono ${textSub} truncate`}>{route.modelId}</div>
+                                                <p className={`text-[11px] leading-relaxed ${textSub} opacity-90`}>{route.description}</p>
+                                            </div>
+
+                                            <div className={`pt-2 border-t flex items-center gap-1.5 ${isDark ? 'border-zinc-800/80' : 'border-gray-100'}`}>
+                                                <span className={`w-2 h-2 rounded-full shrink-0 ${statusDotClass}`} />
+                                                <span className={`text-[11px] font-medium truncate ${statusTextClass}`}>{statusLabel}</span>
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+
+                            {isSD25Editing && (
+                                <div className={`pt-2 border-t flex items-center justify-between gap-3 ${isDark ? 'border-zinc-800' : 'border-gray-200/80'}`}>
+                                    <div className="min-w-0">
+                                        <div className={`text-[11px] font-semibold ${textMain}`}>当前线路异常或含参考视频时自动切换兜底线路</div>
+                                        <div className={`text-[10px] ${textSub}`}>仅在明确未扣费失败（400/403/429/退款失败）或包含参考视频时自动切至 {SD25_FALLBACK_MODEL_ID}</div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={config.fallbackEnabled !== false}
+                                        onClick={() => updateConfig('SD 2.5', 'fallbackEnabled', !(config.fallbackEnabled !== false))}
+                                        className={`w-10 h-5 rounded-full p-0.5 transition-colors shrink-0 ${
+                                            config.fallbackEnabled !== false
+                                                ? 'bg-lime-500'
+                                                : (isDark ? 'bg-zinc-700' : 'bg-gray-300')
+                                        }`}
+                                    >
+                                        <span className={`block w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                                            config.fallbackEnabled !== false ? 'translate-x-5' : 'translate-x-0'
+                                        }`} />
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                        );
+                     })()}
+
                      <div className="space-y-1.5">
                         <label className={`text-[10px] font-bold uppercase tracking-wider ${textSub}`}>Model ID</label>
                         <input 
@@ -493,6 +722,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                             const def = MODEL_REGISTRY[key];
                                             const isVideo = def.category === 'VIDEO';
                                             const active = hasKey(key);
+                                            const displayedModelId = configs[key]?.modelId || def.id;
+                                            const routeBadge = key === 'SD 2.5'
+                                                ? (displayedModelId.trim() === SD25_FALLBACK_MODEL_ID
+                                                    ? { label: '兜底线路', tone: 'amber' }
+                                                    : displayedModelId.trim() === SD25_AZ_MODEL_ID
+                                                        ? { label: '官转线路', tone: 'sky' }
+                                                        : displayedModelId.trim() === SD25_MF_MODEL_ID
+                                                            ? { label: 'MF线路', tone: 'purple' }
+                                                            : { label: '主线路', tone: 'lime' })
+                                                : key === 'SD 2.0'
+                                                    ? (displayedModelId.trim() === SD20_HY_MODEL_ID
+                                                        ? { label: '不卡脸线路', tone: 'sky' }
+                                                        : { label: '主线路', tone: 'lime' })
+                                                    : key === 'HappyWan'
+                                                        ? (displayedModelId.trim() === HAPPYWAN_MO_MODEL_ID
+                                                            ? { label: 'MO特惠线路', tone: 'emerald' }
+                                                            : { label: '主线路', tone: 'lime' })
+                                                        : null;
 
                                             return (
                                                 <div 
@@ -504,11 +751,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                                         <span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded border uppercase tracking-wider ${isVideo ? badgeVideo : badgeImage}`}>
                                                             {def.category}
                                                         </span>
+                                                        {routeBadge && (
+                                                            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${
+                                                                routeBadge.tone === 'amber'
+                                                                    ? (isDark ? 'bg-amber-500/10 text-amber-400 border-amber-500/20' : 'bg-amber-50 text-amber-700 border-amber-200')
+                                                                    : routeBadge.tone === 'emerald'
+                                                                        ? (isDark ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-emerald-50 text-emerald-700 border-emerald-200')
+                                                                        : routeBadge.tone === 'purple'
+                                                                            ? (isDark ? 'bg-purple-500/10 text-purple-400 border-purple-500/20' : 'bg-purple-50 text-purple-700 border-purple-200')
+                                                                            : routeBadge.tone === 'sky'
+                                                                                ? (isDark ? 'bg-sky-500/10 text-sky-400 border-sky-500/20' : 'bg-sky-50 text-sky-700 border-sky-200')
+                                                                                : (isDark ? 'bg-lime-500/10 text-lime-400 border-lime-500/20' : 'bg-lime-50 text-lime-700 border-lime-200')
+                                                            }`}>
+                                                                {routeBadge.label}
+                                                            </span>
+                                                        )}
                                                     </div>
                                                     
                                                     <div>
                                                         <h3 className={`font-bold text-sm mb-1 ${textMain}`}>{def.name}</h3>
-                                                        <p className={`text-[10px] font-mono ${textSub} opacity-70 truncate`}>{def.id}</p>
+                                                        <p className={`text-[10px] font-mono ${textSub} opacity-70 truncate`}>{displayedModelId}</p>
                                                     </div>
 
                                                     <div className="flex items-center gap-2 mt-4">

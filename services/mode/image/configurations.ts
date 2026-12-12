@@ -2,6 +2,7 @@
 import { ImageModelRules, ModelConfig } from "../types";
 import { generateBananaChatImage, generateBananaEdit } from "./banana";
 import { generateStandardImage, generateMjModal, generateGptImage2 } from "./flux";
+import { generateSeedream55Image } from "./seedream";
 import { calculateImageSize } from "./rules";
 
 // --- Base Rules ---
@@ -68,6 +69,13 @@ export const Jimeng4Handler = {
     }
 };
 
+export const Seedream55Handler = {
+    rules: { resolutions: ['2k'], ratios: ['16:9', '9:16', '21:9'], supportsEdit: true },
+    generate: async (cfg: ModelConfig, prompt: string, params: any) => {
+        return await generateSeedream55Image(cfg, prompt, params.aspectRatio, params.inputImages || [], params.count || 1);
+    }
+};
+
 export const MJHandler = {
     rules: { resolutions: ['1k'], ratios: BASE_RATIOS },
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
@@ -107,6 +115,7 @@ export const IMAGE_HANDLERS: Record<string, any> = {
     'Flux2': Flux2Handler,
     'Jmeng 4.5': Jimeng45Handler,
     'Jmeng 4': Jimeng4Handler,
+    'Seedream 5.5': Seedream55Handler,
     'Midjourney': MJHandler,
     'GPT Image 2': GPTImage2Handler,
     'GPT Image 2.5 Flare': GPTImage2Handler,

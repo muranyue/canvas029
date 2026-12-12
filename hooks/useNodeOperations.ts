@@ -4,15 +4,7 @@ import { generateCreativeDescription, generateImage, generateVideo } from '../se
 import { reportLocalDevFailure, normalizeErrorForLocalLog } from '../services/localDevLogger';
 import { extractAudioWaveform } from '../services/audioWaveform';
 import { isTemporaryAudioUrlUsable, uploadAudioToTmpFiles } from '../services/tmpFilesAudio';
-import {
-    createSd2AssetFromFile,
-    createSd2AssetFromMediaSource,
-    isSupportedCanvasAudioFile,
-    loadSd2AssetLibrary,
-    saveSd2AssetLibrary,
-    Sd2AssetItem,
-    Sd2AssetType
-} from '../services/mode/video/sd2Assets';
+import { isSupportedCanvasAudioFile } from '../services/mode/video/sd2Assets';
 
 const DEFAULT_NODE_WIDTH = 320;
 const DEFAULT_NODE_HEIGHT = 240;
@@ -244,7 +236,7 @@ export const useNodeOperations = ({
                    type === NodeType.CREATIVE_DESC ? 'Creative Description' : `Original Image_${Date.now()}`),
             aspectRatio: type === NodeType.AUDIO ? '16:9' : (dataOverride?.aspectRatio || (type === NodeType.TEXT_TO_VIDEO ? '16:9' : '1:1')),
             model: dataOverride?.model || (type === NodeType.TEXT_TO_IMAGE ? 'BananaPro' : 
-                   type === NodeType.TEXT_TO_VIDEO ? 'Sora2' : 'IMAGE'),
+                   type === NodeType.TEXT_TO_VIDEO ? 'SD 2.5' : 'IMAGE'),
             resolution: dataOverride?.resolution || (type === NodeType.TEXT_TO_VIDEO ? '720p' : '1k'),
             quality: dataOverride?.quality || (dataOverride?.model && dataOverride.model.startsWith('GPT Image ') ? 'medium' : undefined),
             size: dataOverride?.size,
@@ -542,45 +534,6 @@ export const useNodeOperations = ({
         }
     }, []);
 
-    const handleUploadToAssetLibrary = useCallback(async (nodeId: string) => {
-        const node = nodesRef.current.find(n => n.id === nodeId);
-        if (!node) return;
-        if (node.isUploadingAsset) return;
-
-        const isAudioNode = node.type === NodeType.AUDIO;
-        const source = node.audioSrc || node.videoSrc || node.originalImageSrc || node.imageSrc;
-        if (!source && !(isAudioNode && node.audioFile instanceof File)) {
-            alert("No media to upload.");
-            return;
-        }
-
-        const assetType: Sd2AssetType = isAudioNode ? 'Audio' : node.videoSrc ? 'Video' : 'Image';
-        updateNodeData(nodeId, { isUploadingAsset: true });
-
-        try {
-            const created = isAudioNode && node.audioFile instanceof File
-                ? await createSd2AssetFromFile(node.audioFile, 'Audio')
-                : await createSd2AssetFromMediaSource(source!, assetType);
-            const current = loadSd2AssetLibrary();
-            const item: Sd2AssetItem = {
-                assetId: created.assetId,
-                status: created.status,
-                assetType,
-                sourceUrl: created.sourceUrl || source || node.audioFileName,
-                previewUrl: assetType === 'Image' ? (node.imageSrc || node.originalImageSrc) : undefined,
-                createdLocallyAt: Date.now(),
-            };
-            const next = [item, ...current.filter((it) => it.assetId !== item.assetId)];
-            saveSd2AssetLibrary(next);
-            alert(`Uploaded to asset library: ${created.assetId}`);
-        } catch (error) {
-            const message = formatErrorMessage(error);
-            alert(`Upload to asset library failed: ${message}`);
-        } finally {
-            updateNodeData(nodeId, { isUploadingAsset: false });
-        }
-    }, [updateNodeData]);
-
     const handleAlign = useCallback((direction: 'UP' | 'DOWN' | 'LEFT' | 'RIGHT') => {
         if (selectedNodeIds.size < 2) return;
 
@@ -709,7 +662,6 @@ export const useNodeOperations = ({
         handleGenerate,
         handleMaximize,
         handleDownload,
-        handleUploadToAssetLibrary,
         handleAlign,
         handleToolbarAction,
         generateId,

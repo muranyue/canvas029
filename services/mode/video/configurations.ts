@@ -1,13 +1,12 @@
 
 import { VideoModelRules, ModelConfig } from "../types";
-import { generateGenericVideo, generateVeo3Video, generateGrokVideo, generateSoraVideo } from "./veo";
+import { generateGenericVideo, generateVeo3Video, generateGrokVideo } from "./veo";
 import { generateMinimaxH3Video, generateMinimaxVideo } from "./minimax";
 import { generateSeedanceVideo } from "./seedance";
 import { generateKlingO1Video, generateKlingStandardVideo } from "./kling";
 import { generateAlibailianVideo } from "./alibailian";
 import { generateViduVideo } from "./vidu";
-import { generateSD2Video } from "./sd2";
-import { generateSD25Video, generateSD25FastVideo } from "./sd25";
+import { generateSD20Video, generateSD20FastVideo, generateSD25Video, generateSD25FastVideo } from "./sd25";
 import { generateHappyWanVideo, generateHappyWanPrimeVideo } from "./happywan";
 import { fetchThirdParty, constructUrl } from "../network";
 
@@ -27,13 +26,6 @@ const generateChatVideo = async (config: ModelConfig, prompt: string) => {
 };
 
 // --- Model Specific Implementations ---
-
-export const Sora2Handler = {
-    rules: { resolutions: ['720p', '1080p'], durations: ['10s', '15s'], ratios: ['16:9', '9:16'], maxInputImages: 2 },
-    generate: async (cfg: ModelConfig, prompt: string, params: any) => {
-        return await generateSoraVideo(cfg, prompt, params.aspectRatio, params.resolution, params.duration, params.inputImages);
-    }
-};
 
 export const VeoFastHandler = {
     rules: { resolutions: ['720p', '4k'], durations: ['8s'], ratios: ['16:9', '9:16'], maxInputImages: 2 },
@@ -257,12 +249,14 @@ export const ViduQ3Handler = {
     rules: { resolutions: ['720p', '1080p'], durations: ['1s', '2s', '3s', '4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s', '16s'], ratios: ['1:1', '16:9', '9:16'], maxInputImages: 2, hasPromptExtend: true }
 };
 
-export const SD2Handler = {
+const SD20_DURATIONS = Array.from({ length: 12 }, (_, index) => `${index + 4}s`);
+
+export const SD20Handler = {
     rules: {
-        resolutions: ['480p', '720p', '1080p'],
-        durations: ['4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s'],
-        ratios: ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16', '9:21', 'adaptive'],
-        maxInputImages: 8
+        resolutions: ['480p', '720p', '1080p', '4K'],
+        durations: SD20_DURATIONS,
+        ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+        maxInputImages: 9
     },
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
         const mediaInputs = Array.isArray(params.inputMedia)
@@ -270,15 +264,38 @@ export const SD2Handler = {
             : (Array.isArray(params.inputImages)
                 ? params.inputImages.map((src: string) => ({ src, isVideo: false }))
                 : []);
-        return await generateSD2Video(
+        return await generateSD20Video(
+            cfg,
+            prompt,
+            params.aspectRatio,
+            params.resolution,
+            params.duration,
+            mediaInputs
+        );
+    }
+};
+
+export const SD20FastHandler = {
+    rules: {
+        resolutions: ['480p', '720p'],
+        durations: SD20_DURATIONS,
+        ratios: ['16:9', '9:16', '4:3', '3:4', '1:1', '21:9', 'auto'],
+        maxInputImages: 9
+    },
+    generate: async (cfg: ModelConfig, prompt: string, params: any) => {
+        const mediaInputs = Array.isArray(params.inputMedia)
+            ? params.inputMedia
+            : (Array.isArray(params.inputImages)
+                ? params.inputImages.map((src: string) => ({ src, isVideo: false }))
+                : []);
+        return await generateSD20FastVideo(
             cfg,
             prompt,
             params.aspectRatio,
             params.resolution,
             params.duration,
             mediaInputs,
-            !!params.isStartEndMode,
-            !!params.isReferenceMode
+            !!params.isStartEndMode
         );
     }
 };
@@ -287,9 +304,9 @@ const SD25_DURATIONS = Array.from({ length: 27 }, (_, index) => `${index + 4}s`)
 
 export const SD25Handler = {
     rules: {
-        resolutions: ['720p'],
+        resolutions: ['480p', '720p', '1080p'],
         durations: SD25_DURATIONS,
-        ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+        ratios: ['16:9', '9:16', '4:3', '3:4', '1:1', '21:9'],
         maxInputImages: 30
     },
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
@@ -304,7 +321,8 @@ export const SD25Handler = {
             params.aspectRatio,
             params.resolution,
             params.duration,
-            mediaInputs
+            mediaInputs,
+            !!params.isStartEndMode
         );
     }
 };
@@ -334,7 +352,6 @@ export const SD25FastHandler = {
 };
 
 export const VIDEO_HANDLERS: Record<string, any> = {
-    'Sora 2': Sora2Handler,
     'Veo 3.1 Fast': VeoFastHandler,
     'Veo 3.1 Pro': VeoProHandler,
     'omni-flash': VeoOmniFlashHandler,
@@ -368,8 +385,8 @@ export const VIDEO_HANDLERS: Record<string, any> = {
     'Vidu Q3': ViduQ3Handler,
     'Vidu Q3 Pro': ViduQ3Handler,
     'Vidu Q3 Turbo': ViduQ3Handler,
-    'SD 2.0 Fast': SD2Handler,
-    'SD 2.0 Pro': SD2Handler,
+    'SD 2.0 Fast': SD20FastHandler,
+    'SD 2.0': SD20Handler,
     'SD 2.5': SD25Handler,
     'SD 2.5 Fast': SD25FastHandler
 };

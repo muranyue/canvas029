@@ -1,11 +1,12 @@
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { NodeData, NodeInputMedia } from '../../types';
 import { Icons } from '../Icons';
 import { getModelConfig, MODEL_REGISTRY } from '../../services/geminiService';
 import { VIDEO_HANDLERS } from '../../services/mode/video/configurations';
 import { getVideoConstraints, getAutoCorrectedVideoSettings } from '../../services/mode/video/rules';
-import { loadSd2AssetLibrary, type Sd2AssetItem } from '../../services/mode/video/sd2Assets';
+import { getPublishedVideoPriceEstimate, probeReferenceVideoTotalSeconds } from '../../services/mode/video/pricing';
+import { HAPPYWAN_MO_MODEL_ID } from '../../services/mode/video/happywan';
 import { LocalEditableTitle, LocalMediaStack, LoadingOverlay } from './Shared/LocalNodeComponents';
 import { ModelPickerPopover } from './Shared/ModelPickerPopover';
 import { VideoParamsPopover, BatchCountPopover, ReferenceInputStrip } from './Shared/NodeParamPopover';
@@ -19,7 +20,6 @@ const videoToolbarItems = [
     { id: 'camera', label: 'Camera', icon: Icons.Camera }
 ];
 
-const SD2_MODEL_SET = new Set(['SD 2.0 Fast', 'SD 2.0 Pro']);
 const GROK_MODEL_SET = new Set(['Grok video 3', 'Grok Video']);
 
 const toGrokVideoSize = (value?: string): string => {
@@ -43,7 +43,6 @@ interface TextToVideoNodeProps {
   onOpenAssetPicker?: (nodeId: string) => void;
   onMaximize?: (id: string, media?: { url: string; type: 'image' | 'video' }) => void;
   onDownload?: (id: string) => void;
-  onUploadToAssetLibrary?: (id: string) => void;
   onDelete?: (id: string) => void;
   onToolbarAction?: (nodeId: string, action: string) => void;
   isDark?: boolean;
@@ -51,7 +50,7 @@ interface TextToVideoNodeProps {
 }
 
 export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
-    data, updateData, onGenerate, selected, showControls, inputs = [], onRemoveInput, onOpenAssetPicker, onMaximize, onDownload, onUploadToAssetLibrary, onDelete, onToolbarAction, isDark = true, isSelecting
+    data, updateData, onGenerate, selected, showControls, inputs = [], onRemoveInput, onOpenAssetPicker, onMaximize, onDownload, onDelete, onToolbarAction, isDark = true, isSelecting
 }) => {
     const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
     const [deferredInputs, setDeferredInputs] = useState(false);
@@ -59,7 +58,8 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
     const [isConfigured, setIsConfigured] = useState(true);
     const [videoModels, setVideoModels] = useState<string[]>([]);
     const [configStatusMap, setConfigStatusMap] = useState<Record<string, boolean>>({});
-    const [sdAssetLibrary, setSdAssetLibrary] = useState<Sd2AssetItem[]>([]);
+    const [configVersion, setConfigVersion] = useState(0);
+    const [refVideoTotalSeconds, setRefVideoTotalSeconds] = useState<number | null>(null);
     const [promptDraft, setPromptDraft] = useState(() => normalizePromptInput(data.prompt || ''));
     
     const inputRef = useRef<RichPromptEditorHandle>(null);
@@ -76,7 +76,6 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
         activeToolbarItem: data.activeToolbarItem,
     });
     const isSelectedAndStable = selected && !isSelecting;
-    const isSd2Model = SD2_MODEL_SET.has(data.model || 'Sora 2');
 
     const applyImmediateNodeUpdates = useCallback((updates: Partial<NodeData>) => {
         const nextModel = String(updates.model ?? latestGenerationConfigRef.current.model ?? data.model ?? '');
@@ -98,7 +97,7 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
     }, [data.id, data.model, data.resolution, updateData]);
 
     const checkConfig = useCallback(() => {
-        const mName = data.model || 'Sora 2';
+        const mName = data.model || 'SD 2.5';
         const cfg = getModelConfig(mName);
         setIsConfigured(!!cfg.key);
 
@@ -109,6 +108,7 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
             }
         });
         setConfigStatusMap(statusMap);
+        setConfigVersion((prev) => prev + 1);
     }, [data.model]);
 
     const updateModels = useCallback(() => {
@@ -130,27 +130,6 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
 
     useEffect(() => { if (isSelectedAndStable && showControls) { const t = setTimeout(() => setDeferredInputs(true), 100); return () => clearTimeout(t); } else setDeferredInputs(false); }, [isSelectedAndStable, showControls]);
     useEffect(() => { let interval: any; if (data.isLoading) { setProgress(0); interval = setInterval(() => { setProgress(prev => (prev >= 95 ? 95 : prev + Math.max(0.5, (95 - prev) / 20))); }, 200); } else setProgress(0); return () => clearInterval(interval); }, [data.isLoading]);
-    useEffect(() => {
-        if (!isSd2Model) {
-            setSdAssetLibrary([]);
-            return;
-        }
-        setSdAssetLibrary(loadSd2AssetLibrary());
-    }, [isSd2Model]);
-
-    useEffect(() => {
-        if (!isSd2Model) return;
-
-        const handleAssetLibraryUpdated = () => {
-            const nextLibrary = loadSd2AssetLibrary();
-            setSdAssetLibrary(nextLibrary);
-        };
-
-        window.addEventListener('sd2AssetLibraryUpdated', handleAssetLibraryUpdated);
-        return () => {
-            window.removeEventListener('sd2AssetLibraryUpdated', handleAssetLibraryUpdated);
-        };
-    }, [isSd2Model]);
 
     const commitPromptToNode = useCallback((nextPrompt?: string) => {
         const normalizedValue = normalizePromptInput(nextPrompt ?? inputRef.current?.getValue() ?? promptDraftRef.current);
@@ -284,8 +263,8 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
         }
     }, [commitPromptToNode, isSelectedAndStable, showControls]);
 
-    const currentModel = data.model || 'Sora 2';
-    const handler = VIDEO_HANDLERS[currentModel] || VIDEO_HANDLERS['Sora 2'];
+    const currentModel = data.model || 'SD 2.5';
+    const handler = VIDEO_HANDLERS[currentModel] || VIDEO_HANDLERS['SD 2.5'];
     const rules = handler.rules;
 
     const resOptions = rules.resolutions || ['720p'];
@@ -297,19 +276,77 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
     const constraints = getVideoConstraints(currentModel, data.resolution, data.duration, visualInputCount, hasAudioOrVideoInput);
     const displayResValue = (data.model?.includes('海螺') && (data.resolution === '720p' || data.resolution === '768p')) ? '768p' : data.resolution;
 
+    const videoInputUrls = useMemo(
+        () => inputs.filter((input) => input.isVideo && !!input.src).map((input) => input.src),
+        [inputs]
+    );
+    const hasVideoInput = videoInputUrls.length > 0;
+    const videoUrlsKey = videoInputUrls.join('|');
+
+    const sd25PricingConfig = useMemo(
+        () => (currentModel === 'SD 2.5' ? getModelConfig('SD 2.5') : null),
+        [currentModel, configVersion]
+    );
+    const sd20PricingConfig = useMemo(
+        () => (currentModel === 'SD 2.0' ? getModelConfig('SD 2.0') : null),
+        [currentModel, configVersion]
+    );
+    const happyWanPricingConfig = useMemo(
+        () => (currentModel === 'HappyWan' ? getModelConfig('HappyWan') : null),
+        [currentModel, configVersion]
+    );
+
+    useEffect(() => {
+        if (currentModel !== 'HappyWan' || !hasVideoInput || happyWanPricingConfig?.modelId === HAPPYWAN_MO_MODEL_ID) {
+            setRefVideoTotalSeconds(null);
+            return;
+        }
+        let cancelled = false;
+        probeReferenceVideoTotalSeconds(videoInputUrls).then((totalSeconds) => {
+            if (!cancelled) {
+                setRefVideoTotalSeconds(totalSeconds);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [currentModel, happyWanPricingConfig?.modelId, hasVideoInput, videoUrlsKey]);
+
+    const priceEstimate = useMemo(
+        () =>
+            getPublishedVideoPriceEstimate({
+                modelName: currentModel,
+                resolution: displayResValue || '720p',
+                count: data.count || 1,
+                hasVideoInput,
+                totalRefVideoSeconds: refVideoTotalSeconds,
+                sd20ModelId: sd20PricingConfig?.modelId,
+                sd25ModelId: sd25PricingConfig?.modelId,
+                sd25FallbackEnabled: sd25PricingConfig?.fallbackEnabled,
+                happyWanModelId: happyWanPricingConfig?.modelId,
+            }),
+        [currentModel, displayResValue, data.count, hasVideoInput, refVideoTotalSeconds, happyWanPricingConfig, sd20PricingConfig, sd25PricingConfig]
+    );
+
     useEffect(() => {
         let updates: Partial<NodeData> = {};
-        const corrections = getAutoCorrectedVideoSettings(currentModel, data.resolution, data.duration, visualInputCount, hasAudioOrVideoInput);
+        if (data.model && !VIDEO_HANDLERS[data.model] && !MODEL_REGISTRY[data.model]) {
+            updates.model = data.model === 'SD 2.0 Pro' ? 'SD 2.0' : 'SD 2.5';
+        }
+        const effectiveModel = updates.model || currentModel;
+        const corrections = getAutoCorrectedVideoSettings(effectiveModel, data.resolution, data.duration, visualInputCount, hasAudioOrVideoInput);
         if (corrections.resolution) updates.resolution = corrections.resolution;
         if (corrections.duration) updates.duration = corrections.duration;
 
         // Basic validation
         if (!updates.resolution && data.resolution && !resOptions.includes(data.resolution)) updates.resolution = resOptions[0];
         if (!updates.duration && data.duration && !durOptions.includes(data.duration)) updates.duration = durOptions[0];
-        if (data.aspectRatio && !ratioOptions.includes(data.aspectRatio)) updates.aspectRatio = ratioOptions[0];
+        if (data.aspectRatio && (!ratioOptions.includes(data.aspectRatio) || constraints.disabledRatios.includes(data.aspectRatio))) {
+            updates.aspectRatio = ratioOptions.find((r) => !constraints.disabledRatios.includes(r)) || ratioOptions[0];
+        }
 
         if (Object.keys(updates).length > 0) updateData(data.id, updates);
-    }, [data.model, data.resolution, data.duration, data.aspectRatio, resOptions, durOptions, ratioOptions, currentModel, visualInputCount, hasAudioOrVideoInput, updateData, data.id]);
+    }, [configVersion, constraints.disabledRatios, data.model, data.resolution, data.duration, data.aspectRatio, resOptions, durOptions, ratioOptions, currentModel, visualInputCount, hasAudioOrVideoInput, updateData, data.id]);
 
     const containerBg = isDark ? 'bg-[#18181B]' : 'bg-white';
     const containerBorder = selected ? 'border-lime-500 shadow-[0_0_0_1px_rgba(132,204,22,1)]' : (isDark ? 'border-zinc-800' : 'border-gray-200');
@@ -323,8 +360,6 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
     const activeToolbarItemClass = isDark ? 'bg-zinc-800 text-lime-400 border-zinc-600' : 'bg-lime-50 text-lime-600 border-lime-100';
     const inactiveToolbarItemClass = isDark ? 'text-zinc-400 hover:text-gray-200 hover:bg-zinc-800/50' : 'text-gray-500 hover:text-gray-800 hover:bg-gray-50';
     const hasResult = !!data.videoSrc && !data.isLoading;
-    const canUploadToAssetLibrary = !!data.videoSrc;
-    const isUploadingAsset = !!data.isUploadingAsset;
     
     // Check active special modes
     const isStartEndActive = data.activeToolbarItem === 'start_end';
@@ -353,7 +388,6 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
            <div className={`flex gap-1 backdrop-blur-md rounded-lg p-1 border ${overlayToolbarBg}`} onMouseDown={(e) => e.stopPropagation()} data-interactive="true">
                <button title="Maximize" className={`p-1 rounded transition-colors ${isDark ? 'hover:bg-zinc-800 hover:text-white' : 'hover:bg-gray-200 hover:text-black'}`} onClick={(e) => { e.stopPropagation(); onMaximize?.(data.id); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); onMaximize?.(data.id); }} data-interactive="true"><Icons.Maximize2 size={12} /></button>
                <button title="Download" className={`p-1 rounded transition-colors ${isDark ? 'hover:bg-zinc-800 hover:text-white' : 'hover:bg-gray-200 hover:text-black'}`} onClick={(e) => { e.stopPropagation(); onDownload?.(data.id); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); onDownload?.(data.id); }} data-interactive="true"><Icons.Download size={12} /></button>
-               <button title={isUploadingAsset ? "Uploading..." : "Upload Asset"} className={`p-1 rounded transition-colors ${(isUploadingAsset || !canUploadToAssetLibrary) ? (isDark ? 'text-zinc-600 cursor-not-allowed' : 'text-gray-300 cursor-not-allowed') : (isDark ? 'hover:bg-zinc-800 hover:text-lime-300 text-zinc-300' : 'hover:bg-gray-200 hover:text-lime-600 text-gray-500')}`} onClick={(e) => { e.stopPropagation(); if (!isUploadingAsset && canUploadToAssetLibrary) onUploadToAssetLibrary?.(data.id); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); if (!isUploadingAsset && canUploadToAssetLibrary) onUploadToAssetLibrary?.(data.id); }} disabled={isUploadingAsset || !canUploadToAssetLibrary} data-interactive="true">{isUploadingAsset ? <Icons.Loader2 size={12} className="animate-spin" /> : <Icons.Album size={12} />}</button>
                <button title="Delete" className={`p-1 rounded transition-colors text-red-400 xl:hidden ${isDark ? 'hover:bg-zinc-800' : 'hover:bg-gray-200'}`} onClick={(e) => { e.stopPropagation(); onDelete?.(data.id); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); onDelete?.(data.id); }} data-interactive="true"><Icons.Trash2 size={12} /></button>
            </div>
         </div>
@@ -403,7 +437,6 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
                           placeholder="描述视频画面内容，输入 @ 或点击上方素材可插入引用..."
                           expandTitle="编辑视频提示词"
                           inputs={inputs}
-                          assetLibrary={isSd2Model ? sdAssetLibrary : undefined}
                       />
 
                       <div className="px-4 pt-5 pb-2 flex items-center justify-between gap-3">
@@ -411,7 +444,7 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
                                <ModelPickerPopover
                                    category="VIDEO"
                                    models={videoModels}
-                                   value={data.model || 'Sora 2'}
+                                   value={data.model || 'SD 2.5'}
                                    onChange={(val) => applyImmediateNodeUpdates({ model: val })}
                                    isOpen={activeDropdown === 'model'}
                                    onToggle={() => setActiveDropdown(activeDropdown === 'model' ? null : 'model')}
@@ -468,6 +501,19 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
                                    >
                                        <Icons.Sparkles size={18} fill={data.promptOptimize ? "currentColor" : "none"} />
                                    </button>
+                               )}
+                               {priceEstimate && (
+                                   <div
+                                       title={priceEstimate.tooltip}
+                                       data-interactive="true"
+                                       className={`h-11 px-3 rounded-full border flex items-center gap-1 text-[13px] font-semibold tabular-nums select-none shrink-0 ${
+                                           isDark
+                                               ? 'bg-white/[0.04] border-white/[0.08] text-zinc-200'
+                                               : 'bg-lime-50/90 border-lime-200/90 text-zinc-800'
+                                       }`}
+                                   >
+                                       <span className={isDark ? 'text-lime-400' : 'text-lime-700'}>{priceEstimate.displayText}</span>
+                                   </div>
                                )}
                                <button 
                                    onClick={(e) => { 

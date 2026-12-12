@@ -1,10 +1,6 @@
 import { ModelConfig } from "../types";
 import { fetchThirdParty, constructUrl } from "../network";
-import {
-    loadSd2AssetLibrary,
-    uploadImageSourceToImgbb,
-    type Sd2AssetItem
-} from "./sd2Assets";
+import { uploadImageSourceToImgbb } from "./sd2Assets";
 
 const SD2_DEFAULT_CREATE_ENDPOINT = "/v2/videos/generations";
 const SD2_DEFAULT_QUERY_ENDPOINT = "/v2/videos/generations/{task_id}";
@@ -15,10 +11,6 @@ type MediaReferenceBuckets = {
     images: string[];
     videos: string[];
     audios: string[];
-};
-
-type PromptAssetExtraction = MediaReferenceBuckets & {
-    promptWithAssetIds: string;
 };
 
 type Sd2GenerationMode = "text_to_video" | "image_to_video" | "start_end" | "reference";
@@ -36,40 +28,6 @@ const normalizePromptText = (prompt: string): string =>
     String(prompt || "")
         .replace(/\u200B/g, "")
         .replace(/\u00A0/g, " ");
-
-const convertAssetMentionsToUri = (prompt: string, library: Sd2AssetItem[]): string => {
-    if (!library.length) return prompt;
-
-    const assetMap = new Map<string, string>();
-    for (const item of library) {
-        const assetId = String(item?.assetId || "").trim();
-        if (!assetId) continue;
-
-        const keys = [
-            assetId,
-            String(item?.localFileName || "").trim()
-        ].filter(Boolean);
-
-        for (const key of keys) {
-            const normalized = key.toLowerCase();
-            if (!normalized || assetMap.has(normalized)) continue;
-            assetMap.set(normalized, assetId);
-        }
-    }
-    if (!assetMap.size) return prompt;
-
-    return prompt.replace(/(^|\s)@([^\s@,，。！？!?:;；]+)/g, (full, leadingSpace: string, mention: string) => {
-        const rawMention = String(mention || "").trim();
-        if (!rawMention) return full;
-        if (/^(image|video|audio)\d*$/i.test(rawMention)) {
-            return full;
-        }
-
-        const matchedId = assetMap.get(rawMention.toLowerCase());
-        if (!matchedId) return full;
-        return `${leadingSpace}asset://${matchedId}`;
-    });
-};
 
 const sanitizeConnectedInputPrompt = (prompt: string): string =>
     normalizePromptText(prompt)
@@ -129,30 +87,6 @@ const splitMultimodalInputs = (
     return { images, videos, audios };
 };
 
-const resolveLibraryAssetBucket = (asset: Sd2AssetItem): keyof MediaReferenceBuckets => {
-    const type = String(asset.assetType || "").trim().toLowerCase();
-    if (type.includes("video")) return "videos";
-    if (type.includes("audio")) return "audios";
-    if (type.includes("image")) return "images";
-
-    const hints = [asset.sourceUrl, asset.previewUrl, asset.localPreviewUrl];
-    for (const hint of hints) {
-        const value = String(hint || "").trim();
-        if (!value) continue;
-        if (looksLikeVideo(value)) return "videos";
-        if (looksLikeAudio(value)) return "audios";
-    }
-
-    return "images";
-};
-
-const pushUnique = (list: string[], seen: Set<string>, value: string) => {
-    const normalized = String(value || "").trim();
-    if (!normalized || seen.has(normalized)) return;
-    seen.add(normalized);
-    list.push(normalized);
-};
-
 const mergeUnique = (...lists: string[][]): string[] => {
     const merged: string[] = [];
     const seen = new Set<string>();
@@ -168,9 +102,6 @@ const mergeUnique = (...lists: string[][]): string[] => {
 
     return merged;
 };
-
-const hasPromptAssetReferences = (promptAssets: MediaReferenceBuckets): boolean =>
-    promptAssets.images.length > 0 || promptAssets.videos.length > 0 || promptAssets.audios.length > 0;
 
 const buildSd2MultimodalContent = (
     mode: Sd2GenerationMode,
@@ -213,10 +144,9 @@ const buildSd2MultimodalContent = (
 const resolveSd2Mode = (
     inputAssets: Array<{ src: string; isVideo?: boolean; isAudio?: boolean }>,
     isStartEndMode: boolean,
-    isReferenceMode: boolean,
-    promptAssets: MediaReferenceBuckets
+    isReferenceMode: boolean
 ): Sd2GenerationMode => {
-    if (isReferenceMode || hasPromptAssetReferences(promptAssets)) return "reference";
+    if (isReferenceMode) return "reference";
 
     const connectedInputs = splitMultimodalInputs(inputAssets || []);
     if (isStartEndMode && connectedInputs.images.length > 0) {
@@ -226,48 +156,6 @@ const resolveSd2Mode = (
         return "image_to_video";
     }
     return "text_to_video";
-};
-
-const extractPromptAssetReferences = (prompt: string): PromptAssetExtraction => {
-    const library = loadSd2AssetLibrary();
-    const libraryById = new Map<string, Sd2AssetItem>();
-
-    for (const item of library) {
-        const assetId = String(item?.assetId || "").trim();
-        if (!assetId || libraryById.has(assetId.toLowerCase())) continue;
-        libraryById.set(assetId.toLowerCase(), item);
-    }
-
-    const promptWithAssetIds = convertAssetMentionsToUri(
-        sanitizeConnectedInputPrompt(prompt),
-        library
-    );
-
-    const promptAssets: MediaReferenceBuckets = {
-        images: [],
-        videos: [],
-        audios: []
-    };
-    const seenAssetUris = new Set<string>();
-
-    promptWithAssetIds.replace(/asset:\/\/([^\s,，。！？!?:;；]+)/gi, (_full, rawAssetId: string) => {
-        const assetId = String(rawAssetId || "").trim();
-        if (!assetId) return "";
-
-        const asset = libraryById.get(assetId.toLowerCase());
-        if (!asset) {
-            throw new Error(`SD 2.0 asset ${assetId} was not found in the local asset library. Please reselect it from the SD 2.0 asset panel.`);
-        }
-
-        const bucket = resolveLibraryAssetBucket(asset);
-        pushUnique(promptAssets[bucket], seenAssetUris, `asset://${assetId}`);
-        return "";
-    });
-
-    return {
-        promptWithAssetIds,
-        ...promptAssets
-    };
 };
 
 const convertConnectedImagesToHostedUrls = async (images: string[]): Promise<string[]> => {
@@ -408,8 +296,7 @@ export const generateSD2Video = async (
     const createEndpoint = resolveSd2CreateEndpoint(config) || SD2_DEFAULT_CREATE_ENDPOINT;
     const createUrl = constructUrl(config.baseUrl, createEndpoint);
     const connectedInputs = splitMultimodalInputs(inputAssets || []);
-    const promptAssets = extractPromptAssetReferences(prompt);
-    const mode = resolveSd2Mode(inputAssets, isStartEndMode, isReferenceMode, promptAssets);
+    const mode = resolveSd2Mode(inputAssets, isStartEndMode, isReferenceMode);
     const hostedImages = await convertConnectedImagesToHostedUrls(connectedInputs.images);
     const payloadPromptBase = sanitizeConnectedInputPrompt(prompt);
 
@@ -419,10 +306,9 @@ export const generateSD2Video = async (
     let audios: string[] = [];
 
     if (mode === "reference") {
-        cleanedPrompt = promptAssets.promptWithAssetIds;
-        images = mergeUnique(hostedImages, promptAssets.images);
-        videos = mergeUnique(connectedInputs.videos, promptAssets.videos);
-        audios = mergeUnique(connectedInputs.audios, promptAssets.audios);
+        images = mergeUnique(hostedImages);
+        videos = mergeUnique(connectedInputs.videos);
+        audios = mergeUnique(connectedInputs.audios);
     } else if (mode === "start_end") {
         images = hostedImages.length > 1
             ? [hostedImages[0], hostedImages[hostedImages.length - 1]]

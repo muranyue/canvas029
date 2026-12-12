@@ -249,7 +249,7 @@ export const AspectRatioWireframe: React.FC<{
     active?: boolean;
     size?: number;
 }> = ({ ratio, isDark, active = false, size = 14 }) => {
-    if (ratio === 'adaptive') {
+    if (ratio === 'adaptive' || ratio === 'auto') {
         return (
             <Icons.Scan
                 size={size}
@@ -282,7 +282,7 @@ export const AspectRatioWireframe: React.FC<{
     );
 };
 
-const formatRatioLabel = (ratio: string): string => (ratio === 'adaptive' ? '自适应' : ratio);
+const formatRatioLabel = (ratio: string): string => (ratio === 'adaptive' || ratio === 'auto' ? '自适应' : ratio);
 
 const formatResolutionLabel = (res: string): string => {
     const normalized = String(res || '').trim();
@@ -306,10 +306,11 @@ const renderRatioGrid = (
     isDark: boolean,
     maxHeightClass?: string
 ) => {
-    const hasAdaptive = ratios.includes('adaptive');
-    const regularRatios = hasAdaptive ? ratios.filter((r) => r !== 'adaptive') : ratios;
-    const isAdaptiveSelected = selectedRatio === 'adaptive';
-    const isAdaptiveDisabled = disabledRatios.includes('adaptive');
+    const adaptiveRatio = ratios.find((r) => r === 'adaptive' || r === 'auto');
+    const hasAdaptive = !!adaptiveRatio;
+    const regularRatios = adaptiveRatio ? ratios.filter((r) => r !== adaptiveRatio) : ratios;
+    const isAdaptiveSelected = !!adaptiveRatio && selectedRatio === adaptiveRatio;
+    const isAdaptiveDisabled = !!adaptiveRatio && disabledRatios.includes(adaptiveRatio);
 
     const trayBg = isDark ? 'bg-[#17171A] border-white/[0.06]' : 'bg-gray-100/80 border-gray-200/80';
     const cardSelected = isDark
@@ -333,18 +334,18 @@ const renderRatioGrid = (
             onWheel={(e) => e.stopPropagation()}
         >
             <div className={`grid ${gridColsClass} gap-1.5`}>
-                {hasAdaptive && (
+                {adaptiveRatio && (
                     <button
                         type="button"
                         disabled={isAdaptiveDisabled}
                         onClick={(e) => {
                             e.stopPropagation();
-                            if (!isAdaptiveDisabled) onSelect('adaptive');
+                            if (!isAdaptiveDisabled) onSelect(adaptiveRatio);
                         }}
                         onTouchEnd={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
-                            if (!isAdaptiveDisabled) onSelect('adaptive');
+                            if (!isAdaptiveDisabled) onSelect(adaptiveRatio);
                         }}
                         className={`row-span-2 rounded-xl border py-2.5 px-1.5 flex flex-col items-center justify-center gap-1.5 transition-all ${
                             isAdaptiveDisabled
@@ -353,7 +354,7 @@ const renderRatioGrid = (
                         }`}
                         data-interactive="true"
                     >
-                        <AspectRatioWireframe ratio="adaptive" isDark={isDark} active={isAdaptiveSelected} size={18} />
+                        <AspectRatioWireframe ratio={adaptiveRatio} isDark={isDark} active={isAdaptiveSelected} size={18} />
                         <span className="text-[11px] font-semibold leading-none">自适应</span>
                     </button>
                 )}

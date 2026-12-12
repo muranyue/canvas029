@@ -54,7 +54,7 @@ export const generateGenericVideo = async (
          }
      }
 
-     if (modelName.includes('Veo') || modelName.includes('Sora')) {
+     if (modelName.includes('Veo')) {
           payload.quality = resolution;
           if (duration) payload.seconds = parseInt(duration);
      }
@@ -597,66 +597,4 @@ export const generateGrokVideo = async (
         attempts++;
      }
      throw new Error("Grok generation timed out");
-};
-
-export const generateSoraVideo = async (
-    config: ModelConfig,
-    prompt: string,
-    aspectRatio: string,
-    resolution: string,
-    duration: string,
-    inputImages: string[]
-): Promise<string> => {
-     const targetUrl = constructUrl(config.baseUrl, config.endpoint);
-     const processedPrompt = cleanPrompt(prompt);
-     
-     const orientation = aspectRatio === '9:16' ? 'portrait' : 'landscape';
-     const size = resolution === '1080p' ? 'large' : 'small'; 
-     const durationInt = parseInt(duration.replace('s', '')) || 10;
-
-     const payload: any = {
-         model: config.modelId,
-         prompt: processedPrompt,
-         orientation: orientation,
-         size: size,
-         duration: durationInt,
-         watermark: false,
-         private: true,
-         images: inputImages
-     };
-
-     const res = await fetchThirdParty(targetUrl, 'POST', payload, config, { timeout: 120000 });
-     
-     if (res.url || res.data?.url) {
-         return res.url || res.data?.url;
-     }
-
-     const taskId = res.id || res.task_id || res.data?.id;
-     if (!taskId) throw new Error("No Task ID returned from Sora");
-     
-     const queryEndpoint = config.queryEndpoint || '/v1/video/query';
-     const qUrl = constructUrl(config.baseUrl, queryEndpoint);
-
-     let attempts = 0;
-     while (attempts < 120) {
-        await new Promise(r => setTimeout(r, 5000));
-        try {
-            const finalUrl = `${qUrl}?id=${taskId}`;
-            const check = await fetchThirdParty(finalUrl, 'GET', null, config, { timeout: 10000 });
-            const status = (check.status || check.data?.status || check.state || '').toString().toLowerCase();
-            
-            if (['success', 'succeeded', 'completed', 'ok'].includes(status)) {
-                 if (check.url) return check.url;
-                 if (check.data?.url) return check.data.url;
-                 if (check.data?.video_url) return check.data.video_url;
-                 if (check.video_url) return check.video_url;
-            } else if (['failed', 'failure', 'error'].includes(status)) {
-                 throw new Error(`Sora failed: ${check.fail_reason || check.error || 'Unknown error'}`);
-            }
-        } catch (e: any) {
-            if (attempts > 20 && e.isNonRetryable) throw e;
-        }
-        attempts++;
-     }
-     throw new Error("Sora generation timed out");
 };

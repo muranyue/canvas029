@@ -10,12 +10,12 @@ interface ModelUiMeta {
 
 const MODEL_UI_META: Record<string, ModelUiMeta> = {
     // Video models
-    'SD 2.5': { subtitle: '720p 多模态，最长 30 秒，支持 30 图/10 视频/10 音频', tags: ['4-30s', '多模态'] },
+    'SD 2.5': { subtitle: '支持主/兜底双线路切换，480p-1080p，4-30秒全能参考', tags: ['4-30s', '默认'] },
     'SD 2.5 Fast': { subtitle: '480p/720p 极速出片，10 图/5 视频/5 音频', tags: ['4-30s', '高性价比'] },
-    'SD 2.0 Pro': { subtitle: '1080p 旗舰多模态，支持资产库与首尾帧', tags: ['4-15s', '1080p'] },
-    'SD 2.0 Fast': { subtitle: '更快更省的 Seedance 2.0 版本', tags: ['4-15s', '多模态'] },
+    'SD 2.0': { subtitle: '支持 MF / HY 不卡脸双线路，9图3视频3音频，最高 4K', tags: ['4-15s', '4K'] },
+    'SD 2.0 Fast': { subtitle: 'HJ-seedance-2.0-fast，480p/720p，9 图 3 音频与首尾帧', tags: ['4-15s', '高性价比'] },
     'Jmeng 3.5': { subtitle: 'Doubao Seedance 1.5 Pro，支持首尾帧', tags: ['5-10s', '首尾帧'] },
-    'HappyWan': { subtitle: '480p/720p/1080p，50 图/10 视频/10 音频，支持首尾帧', tags: ['4-45s', '多模态'] },
+    'HappyWan': { subtitle: '支持 HJ / MO 双线路，50 图/10 视频/10 音频，MO 线路参考视频不加价', tags: ['4-45s', '多模态'] },
     'HappyWan Prime': { subtitle: '720p 固定规格，支持 50 图/10 视频/10 音频', tags: ['4-45s', '多模态'] },
     'Wan2.6': { subtitle: '阿里万相 2.6，720p/1080p 图生视频', tags: ['5-10s', '1080p'] },
     'Wan2.5': { subtitle: '阿里万相 2.5，稳定高画质图生视频', tags: ['5-10s'] },
@@ -36,7 +36,6 @@ const MODEL_UI_META: Record<string, ModelUiMeta> = {
     'Vidu Q3 Turbo': { subtitle: 'Vidu Q3 极速版，低延迟出片', tags: ['1-16s'] },
     'Vidu Q2 Pro': { subtitle: 'Vidu Q2 专业版，支持 1-10 秒参考生成', tags: ['1-10s'] },
     'Vidu Q2 Turbo': { subtitle: 'Vidu Q2 极速版，适合快速试镜', tags: ['1-10s'] },
-    'Sora 2': { subtitle: 'OpenAI Sora 2，支持 10s/15s 长镜头生成', tags: ['10-15s', '1080p'] },
     'Grok video 3': { subtitle: 'xAI Grok Video 3，支持最多 8 图参考', tags: ['6-10s', '多图'] },
     // Image models
     'BananaPro': { subtitle: 'Gemini 3 Pro 高画质图像生成，最高 4K', tags: ['4K', '多比例'] },
@@ -50,6 +49,7 @@ const MODEL_UI_META: Record<string, ModelUiMeta> = {
     'GPT Image 2.6 Sunburst': { subtitle: 'GPT Image 2.6 Sunburst，全新色彩层次', tags: ['4K', '编辑'] },
     'Jmeng 4.5': { subtitle: '即梦 Seedream 4.5，2K/4K 高清直出', tags: ['2K/4K'] },
     'Jmeng 4': { subtitle: '即梦 Seedream 4.0，2K/4K 风格稳定', tags: ['2K/4K'] },
+    'Seedream 5.5': { subtitle: 'YB-Seedream-5.5，固定 2K，支持 16:9/9:16/21:9 与最多 10 张参考图', tags: ['2K', '10图'] },
     'Zimage': { subtitle: '通义万相 Z-Image Turbo，极速写实人像', tags: ['1K', '极速'] },
     'Qwenedit': { subtitle: 'Qwen Image Edit，精准指令图像编辑', tags: ['1K', '编辑'] },
     'Flux2': { subtitle: 'Flux Kontext Pro，专业级构图与光影控制', tags: ['2K'] },
@@ -65,7 +65,6 @@ const getModelCategory = (modelKey: string, category: 'IMAGE' | 'VIDEO'): string
         if (lower.includes('minimax') || lower.includes('minmax') || lower.includes('hailuo') || modelKey.includes('海螺')) return 'MiniMax';
         if (lower.includes('veo') || lower === 'omni-flash' || lower.includes('gemini')) return 'Google';
         if (lower.includes('vidu')) return 'Vidu';
-        if (lower.includes('sora')) return 'OpenAI';
         if (lower.includes('grok')) return 'xAI';
         return '其他';
     }
@@ -78,7 +77,7 @@ const getModelCategory = (modelKey: string, category: 'IMAGE' | 'VIDEO'): string
     return '其他';
 };
 
-const VIDEO_CATEGORY_ORDER = ['全部', '字节', '阿里', '可灵', 'MiniMax', 'Google', 'Vidu', 'OpenAI', 'xAI', '其他'];
+const VIDEO_CATEGORY_ORDER = ['全部', '字节', '阿里', '可灵', 'MiniMax', 'Google', 'Vidu', 'xAI', '其他'];
 const IMAGE_CATEGORY_ORDER = ['全部', 'Google', 'OpenAI', '字节', '阿里', 'SiliconFlow', 'Midjourney', '其他'];
 
 const stopPropagationUnlessMiddleButton = (e: React.MouseEvent<HTMLElement>) => {

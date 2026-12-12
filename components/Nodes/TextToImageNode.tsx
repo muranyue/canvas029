@@ -1,9 +1,10 @@
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { NodeData, NodeInputMedia } from '../../types';
 import { Icons } from '../Icons';
 import { getModelConfig, MODEL_REGISTRY } from '../../services/geminiService';
 import { IMAGE_HANDLERS } from '../../services/mode/image/configurations';
+import { getPublishedImagePriceEstimate } from '../../services/mode/video/pricing';
 import { LocalEditableTitle, LocalMediaStack, LoadingOverlay } from './Shared/LocalNodeComponents';
 import { ModelPickerPopover } from './Shared/ModelPickerPopover';
 import { ImageParamsPopover, BatchCountPopover, ReferenceInputStrip } from './Shared/NodeParamPopover';
@@ -26,14 +27,13 @@ interface TextToImageNodeProps {
   onCrop?: (id: string) => void;
   onMaximize?: (id: string, media?: { url: string; type: 'image' | 'video' }) => void;
   onDownload?: (id: string) => void;
-  onUploadToAssetLibrary?: (id: string) => void;
   onDelete?: (id: string) => void;
   isDark?: boolean;
   isSelecting?: boolean;
 }
 
 export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
-    data, updateData, onGenerate, selected, showControls, inputs = [], onRemoveInput, onOpenAssetPicker, onCrop, onMaximize, onDownload, onUploadToAssetLibrary, onDelete, isDark = true, isSelecting
+    data, updateData, onGenerate, selected, showControls, inputs = [], onRemoveInput, onOpenAssetPicker, onCrop, onMaximize, onDownload, onDelete, isDark = true, isSelecting
 }) => {
     const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
     const [deferredInputs, setDeferredInputs] = useState(false);
@@ -159,6 +159,14 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
     const qualityOptions = rules.qualityOptions || [];
     const canOptimize = !!rules.hasPromptExtend;
     const isGptImageFamily = currentModel === 'GPT Image 2' || currentModel === 'GPT Image 2.5 Flare' || currentModel === 'GPT Image 2.5 Sunburst' || currentModel === 'GPT Image 2.6 Flare' || currentModel === 'GPT Image 2.6 Sunburst';
+    const fallbackRatio = useMemo(
+        () => (supportedRatios.includes('1:1') ? '1:1' : (supportedRatios[0] || '16:9')),
+        [supportedRatios]
+    );
+    const imagePriceEstimate = useMemo(
+        () => getPublishedImagePriceEstimate(currentModel, data.count || 1),
+        [currentModel, data.count]
+    );
 
     const handleRatioChange = (ratio: string) => {
         const currentShort = Math.min(data.width, data.height);
@@ -184,12 +192,10 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
 
     const hasResult = !!data.imageSrc && !data.isLoading;
     const canCrop = !!(data.originalImageSrc || data.imageSrc) && !data.isLoading;
-    const canUploadToAssetLibrary = !!(data.originalImageSrc || data.imageSrc);
-    const isUploadingAsset = !!data.isUploadingAsset;
     
     // Auto-correct
     useEffect(() => { 
-        if (data.aspectRatio && !supportedRatios.includes(data.aspectRatio)) applyImmediateNodeUpdates({ aspectRatio: '1:1' }); 
+        if (data.aspectRatio && !supportedRatios.includes(data.aspectRatio)) applyImmediateNodeUpdates({ aspectRatio: fallbackRatio }); 
         if (data.resolution && !supportedResolutions.includes(data.resolution)) applyImmediateNodeUpdates({ resolution: supportedResolutions[0] });
         if (isGptImageFamily) {
             if (!data.quality || !qualityOptions.includes(data.quality)) {
@@ -198,7 +204,7 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
         } else if (data.quality) {
             applyImmediateNodeUpdates({ quality: undefined });
         }
-    }, [data.model, data.aspectRatio, data.resolution, data.quality, applyImmediateNodeUpdates, supportedRatios, supportedResolutions, isGptImageFamily, qualityOptions]);
+    }, [data.model, data.aspectRatio, data.resolution, data.quality, applyImmediateNodeUpdates, supportedRatios, supportedResolutions, isGptImageFamily, qualityOptions, fallbackRatio]);
 
     const containerBg = isDark ? 'bg-[#18181B]' : 'bg-white';
     const containerBorder = selected ? 'border-lime-500 shadow-[0_0_0_1px_rgba(132,204,22,1)]' : (isDark ? 'border-zinc-800' : 'border-gray-200');
@@ -217,7 +223,6 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
                <button title="Crop" className={`p-1 rounded transition-colors ${!canCrop ? (isDark ? 'text-zinc-600 cursor-not-allowed' : 'text-gray-300 cursor-not-allowed') : (isDark ? 'hover:bg-zinc-800 hover:text-white' : 'hover:bg-gray-200 hover:text-black')}`} onClick={(e) => { e.stopPropagation(); if (canCrop) onCrop?.(data.id); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); if (canCrop) onCrop?.(data.id); }} disabled={!canCrop} data-interactive="true"><Icons.Crop size={12} /></button>
                <button title="Maximize" className={`p-1 rounded transition-colors ${isDark ? 'hover:bg-zinc-800 hover:text-white' : 'hover:bg-gray-200 hover:text-black'}`} onClick={(e) => { e.stopPropagation(); onMaximize?.(data.id); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); onMaximize?.(data.id); }} data-interactive="true"><Icons.Maximize2 size={12} /></button>
                <button title="Download" className={`p-1 rounded transition-colors ${isDark ? 'hover:bg-zinc-800 hover:text-white' : 'hover:bg-gray-200 hover:text-black'}`} onClick={(e) => { e.stopPropagation(); onDownload?.(data.id); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); onDownload?.(data.id); }} data-interactive="true"><Icons.Download size={12} /></button>
-               <button title={isUploadingAsset ? "Uploading..." : "Upload Asset"} className={`p-1 rounded transition-colors ${(isUploadingAsset || !canUploadToAssetLibrary) ? (isDark ? 'text-zinc-600 cursor-not-allowed' : 'text-gray-300 cursor-not-allowed') : (isDark ? 'hover:bg-zinc-800 hover:text-lime-300 text-zinc-300' : 'hover:bg-gray-200 hover:text-lime-600 text-gray-500')}`} onClick={(e) => { e.stopPropagation(); if (!isUploadingAsset && canUploadToAssetLibrary) onUploadToAssetLibrary?.(data.id); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); if (!isUploadingAsset && canUploadToAssetLibrary) onUploadToAssetLibrary?.(data.id); }} disabled={isUploadingAsset || !canUploadToAssetLibrary} data-interactive="true">{isUploadingAsset ? <Icons.Loader2 size={12} className="animate-spin" /> : <Icons.Album size={12} />}</button>
                <button title="Delete" className={`p-1 rounded transition-colors text-red-400 xl:hidden ${isDark ? 'hover:bg-zinc-800' : 'hover:bg-gray-200'}`} onClick={(e) => { e.stopPropagation(); onDelete?.(data.id); }} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); onDelete?.(data.id); }} data-interactive="true"><Icons.Trash2 size={12} /></button>
            </div>
         </div>
@@ -273,10 +278,10 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
                                   />
                                   <div className={`w-px h-5 shrink-0 ${dividerColor}`} />
                                   <ImageParamsPopover
-                                      aspectRatio={data.aspectRatio || '1:1'}
+                                      aspectRatio={data.aspectRatio || fallbackRatio}
                                       supportedRatios={supportedRatios}
                                       onRatioChange={handleRatioChange}
-                                      resolution={data.resolution || '1k'}
+                                      resolution={data.resolution || supportedResolutions[0] || '1k'}
                                       supportedResolutions={supportedResolutions}
                                       onResolutionChange={(val) => applyImmediateNodeUpdates({ resolution: val })}
                                       quality={data.quality || 'medium'}
@@ -317,6 +322,19 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
                                       >
                                           <Icons.Sparkles size={18} fill={data.promptOptimize ? "currentColor" : "none"} />
                                       </button>
+                                  )}
+                                  {imagePriceEstimate && (
+                                      <div
+                                          title={imagePriceEstimate.tooltip}
+                                          data-interactive="true"
+                                          className={`h-11 px-3 rounded-full border flex items-center gap-1 text-[13px] font-semibold tabular-nums select-none shrink-0 ${
+                                              isDark
+                                                  ? 'bg-white/[0.04] border-white/[0.08] text-zinc-200'
+                                                  : 'bg-lime-50/90 border-lime-200/90 text-zinc-800'
+                                          }`}
+                                      >
+                                          <span className={isDark ? 'text-lime-400' : 'text-lime-700'}>{imagePriceEstimate.displayText}</span>
+                                      </div>
                                   )}
                                   <button 
                                       onClick={(e) => { 

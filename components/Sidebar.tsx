@@ -9,7 +9,6 @@ interface SidebarProps {
   onLoadWorkflow: () => void;
   onNewWorkflow: () => void;
   onImportAsset: () => void;
-  onOpenSd2AssetLibrary: () => void;
   onOpenSettings: (tab: string) => void;
   onUpdateCanvasBg: (color: string) => void;
   desktopPlatform: 'WIN' | 'MAC';
@@ -122,7 +121,6 @@ const Sidebar: React.FC<SidebarProps> = ({
   onLoadWorkflow, 
   onNewWorkflow,
   onImportAsset,
-  onOpenSd2AssetLibrary,
   onOpenSettings,
   onUpdateCanvasBg,
   desktopPlatform,
@@ -415,7 +413,7 @@ const Sidebar: React.FC<SidebarProps> = ({
         title = "Add Node";
         content = (
           <>
-            <SubMenuItem icon={Icons.Video} label="Text to Video" desc="Veo 3, Sora 2" onClick={() => { onAddNode(NodeType.TEXT_TO_VIDEO); setActiveMenu(null); }} />
+            <SubMenuItem icon={Icons.Video} label="Text to Video" desc="Veo 3, Seedance, HappyWan" onClick={() => { onAddNode(NodeType.TEXT_TO_VIDEO); setActiveMenu(null); }} />
             <SubMenuItem icon={Icons.Image} label="Text to Image" desc="Gemini 3, Imagen 3" onClick={() => { onAddNode(NodeType.TEXT_TO_IMAGE); setActiveMenu(null); }} />
             <SubMenuItem icon={Icons.AudioLines} label="Audio" desc="MP3, WAV, MP4, FLAC" onClick={() => { onAddNode(NodeType.AUDIO); setActiveMenu(null); }} />
             <SubMenuItem icon={Icons.FileText} label="Creative Desc" desc="Prompt Assistant" onClick={() => { onAddNode(NodeType.CREATIVE_DESC); setActiveMenu(null); }} />
@@ -440,7 +438,6 @@ const Sidebar: React.FC<SidebarProps> = ({
         title = "Assets";
         content = (
           <>
-            <SubMenuItem icon={Icons.Album} label="Asset Library" desc="SD2.0 Asset Library" onClick={() => { onOpenSd2AssetLibrary(); setActiveMenu(null); }} />
             <SubMenuItem icon={Icons.Upload} label="Import Asset" onClick={() => { onImportAsset(); setActiveMenu(null); }} />
           </>
         );
@@ -544,7 +541,6 @@ export default memo(Sidebar, (prev, next) => {
     prev.onLoadWorkflow === next.onLoadWorkflow &&
     prev.onNewWorkflow === next.onNewWorkflow &&
     prev.onImportAsset === next.onImportAsset &&
-    prev.onOpenSd2AssetLibrary === next.onOpenSd2AssetLibrary &&
     prev.onOpenSettings === next.onOpenSettings &&
     prev.onUpdateCanvasBg === next.onUpdateCanvasBg &&
     prev.onToggleDesktopPlatform === next.onToggleDesktopPlatform &&

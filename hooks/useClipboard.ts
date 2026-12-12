@@ -66,7 +66,6 @@ export const useClipboard = ({
                 outputArtifacts: node.outputArtifacts ? [...node.outputArtifacts] : undefined,
                 outputOriginalArtifacts: node.outputOriginalArtifacts ? [...node.outputOriginalArtifacts] : undefined,
                 isLoading: false,
-                isUploadingAsset: false,
                 isUploadingAudio: false,
                 audioUploadError: undefined,
             };
@@ -102,7 +101,6 @@ export const useClipboard = ({
                 y: targetPos.y + offsetY,
                 title: node.title.endsWith('(Copy)') ? node.title : `${node.title} (Copy)`,
                 isLoading: false,
-                isUploadingAsset: false,
                 isUploadingAudio: false,
             });
         });

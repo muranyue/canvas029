@@ -41,6 +41,14 @@ export const MODEL_REGISTRY: Record<string, ModelDef> = {
   
   'Jmeng 4.5': { id: 'doubao-seedream-4-5-251128', name: 'Jmeng 4.5', type: 'IMAGE_GEN', category: 'IMAGE', defaultEndpoint: '/v1/images/generations' },
   'Jmeng 4': { id: 'doubao-seedream-4-0-250828', name: 'Jmeng 4', type: 'IMAGE_GEN', category: 'IMAGE', defaultEndpoint: '/v1/images/generations' },
+  'Seedream 5.5': {
+      id: 'YB-Seedream-5.5',
+      name: 'Seedream 5.5',
+      type: 'IMAGE_GEN',
+      category: 'IMAGE',
+      defaultBaseUrl: 'https://maxforai.top',
+      defaultEndpoint: '/v1/images/generations'
+  },
   
   'Midjourney': { id: 'mj_modal', name: 'Midjourney', type: 'MJ_MODAL', category: 'IMAGE', defaultEndpoint: '/mj/submit/modal' },
   'GPT Image 2': {
@@ -87,7 +95,6 @@ export const MODEL_REGISTRY: Record<string, ModelDef> = {
   'Qwenedit': { id: 'qwen-image-edit-2509', name: 'Qwen Edit', type: 'IMAGE_GEN', category: 'IMAGE', defaultEndpoint: '/v1/images/generations' },
 
   // --- Video Models ---
-  'Sora 2': { id: 'sora-2-all', name: 'Sora 2', type: 'VIDEO_GEN_FORM', category: 'VIDEO', defaultEndpoint: '/v1/video/create', defaultQueryEndpoint: '/v1/video/query' },
   'Veo 3.1 Fast': { id: 'veo3.1', name: 'Veo 3.1 Fast', type: 'VIDEO_GEN_STD', category: 'VIDEO', defaultEndpoint: '/v1/video/create', defaultQueryEndpoint: '/v1/video/query' },
   'Veo 3.1 Pro': { id: 'veo3.1-pro', name: 'Veo 3.1 Pro', type: 'VIDEO_GEN_STD', category: 'VIDEO', defaultEndpoint: '/v1/video/create', defaultQueryEndpoint: '/v1/video/query' },
   'omni-flash': { id: 'omni-flash', name: 'omni-flash', type: 'VIDEO_GEN_STD', category: 'VIDEO', defaultEndpoint: '/v1/video/create', defaultQueryEndpoint: '/v1/video/query' },
@@ -221,25 +228,27 @@ export const MODEL_REGISTRY: Record<string, ModelDef> = {
       defaultQueryEndpoint: '/ent/v2/tasks/{id}/creations'
   },
   'SD 2.0 Fast': {
-      id: 'doubao-seedance-2-0-fast-260128',
+      id: 'HJ-seedance-2.0-fast',
       name: 'SD 2.0 Fast',
       type: 'VIDEO_GEN_STD',
       category: 'VIDEO',
-      defaultBaseUrl: 'https://ai.t8star.cn',
-      defaultEndpoint: '/seedance/v3/contents/generations/tasks',
-      defaultQueryEndpoint: '/seedance/v3/contents/generations/tasks/{task_id}'
+      defaultBaseUrl: 'https://maxforai.top',
+      defaultEndpoint: '/v1/videos',
+      defaultQueryEndpoint: '/v1/videos/{task_id}',
+      defaultDownloadEndpoint: '/v1/v/{task_id}'
   },
-  'SD 2.0 Pro': {
-      id: 'doubao-seedance-2-0-260128',
-      name: 'SD 2.0 Pro',
+  'SD 2.0': {
+      id: 'MF-seedance-2.0',
+      name: 'SD 2.0',
       type: 'VIDEO_GEN_STD',
       category: 'VIDEO',
-      defaultBaseUrl: 'https://ai.t8star.cn',
-      defaultEndpoint: '/seedance/v3/contents/generations/tasks',
-      defaultQueryEndpoint: '/seedance/v3/contents/generations/tasks/{task_id}'
+      defaultBaseUrl: 'https://maxforai.top',
+      defaultEndpoint: '/v1/videos',
+      defaultQueryEndpoint: '/v1/videos/{task_id}',
+      defaultDownloadEndpoint: '/v1/v/{task_id}'
   },
   'SD 2.5': {
-      id: 'XB-SD2.5-30参',
+      id: '特惠HJ-seedance2.5-',
       name: 'SD 2.5',
       type: 'VIDEO_GEN_STD',
       category: 'VIDEO',
@@ -271,7 +280,8 @@ const normalizeStoredModelConfig = (modelName: string, parsed: any, def: ModelDe
         modelId: parsed?.modelId || def.id,
         endpoint: parsed?.endpoint || def.defaultEndpoint,
         queryEndpoint: parsed?.queryEndpoint || def.defaultQueryEndpoint || '',
-        downloadEndpoint: parsed?.downloadEndpoint || def.defaultDownloadEndpoint || ''
+        downloadEndpoint: parsed?.downloadEndpoint || def.defaultDownloadEndpoint || '',
+        ...(typeof parsed?.fallbackEnabled === 'boolean' ? { fallbackEnabled: parsed.fallbackEnabled } : {})
     };
 
     const isBananaEditModel = modelName === 'Banana Pro Edit' || modelName === 'Banana 2';
@@ -347,6 +357,27 @@ const normalizeStoredModelConfig = (modelName: string, parsed: any, def: ModelDe
         };
     }
 
+    if (modelName === 'SD 2.0' || modelName === 'SD 2.0 Fast') {
+        const normalizedBaseUrl = String(baseConfig.baseUrl || '').trim();
+        const normalizedEndpoint = String(baseConfig.endpoint || '').trim();
+        const normalizedQueryEndpoint = String(baseConfig.queryEndpoint || '').trim();
+        const normalizedModelId = String(baseConfig.modelId || '').trim();
+
+        const hasLegacyBaseUrl = !normalizedBaseUrl || /ai\.t8star\.cn/i.test(normalizedBaseUrl);
+        const hasLegacyEndpoint = !normalizedEndpoint || /^\/seedance\/v3\//i.test(normalizedEndpoint);
+        const hasLegacyQuery = !normalizedQueryEndpoint || /^\/seedance\/v3\//i.test(normalizedQueryEndpoint);
+        const hasLegacyModelId = !normalizedModelId || /^doubao-seedance-2-0(?:-fast)?-260128$/i.test(normalizedModelId);
+
+        return {
+            ...baseConfig,
+            baseUrl: hasLegacyBaseUrl ? (def.defaultBaseUrl || baseConfig.baseUrl) : baseConfig.baseUrl,
+            modelId: hasLegacyModelId ? def.id : baseConfig.modelId,
+            endpoint: hasLegacyEndpoint ? def.defaultEndpoint : baseConfig.endpoint,
+            queryEndpoint: hasLegacyQuery ? (def.defaultQueryEndpoint || baseConfig.queryEndpoint) : baseConfig.queryEndpoint,
+            downloadEndpoint: baseConfig.downloadEndpoint || def.defaultDownloadEndpoint || '',
+        };
+    }
+
     if (modelName === 'HappyWan') {
         const normalizedModelId = String(baseConfig.modelId || '').trim();
         if (normalizedModelId === 'DM-Happywan-prime') {
@@ -412,6 +443,26 @@ export const getModelConfig = (modelName: string): ModelConfig => {
                 localStorage.setItem(getStorageKey(modelName), serializedNormalized);
             }
             return normalized;
+        }
+        if (modelName === 'SD 2.5') {
+            const legacyFallbackSD25 = localStorage.getItem(getStorageKey('SD 2.5 兜底'));
+            if (legacyFallbackSD25) {
+                try {
+                    const parsedLegacy = JSON.parse(legacyFallbackSD25);
+                    if (parsedLegacy?.key) {
+                        return {
+                            baseUrl: parsedLegacy.baseUrl || def.defaultBaseUrl || EnvConfig.DEFAULT_BASE_URL,
+                            key: parsedLegacy.key,
+                            modelId: def.id,
+                            endpoint: parsedLegacy.endpoint || def.defaultEndpoint,
+                            queryEndpoint: parsedLegacy.queryEndpoint || def.defaultQueryEndpoint || '',
+                            downloadEndpoint: parsedLegacy.downloadEndpoint || def.defaultDownloadEndpoint || '',
+                        };
+                    }
+                } catch (_err) {
+                    // Ignore malformed legacy SD 2.5 fallback config
+                }
+            }
         }
         if (modelName === 'HappyWan Prime') {
             const legacyHappyWan = localStorage.getItem(getStorageKey('HappyWan'));

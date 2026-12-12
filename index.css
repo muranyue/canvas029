@@ -296,3 +296,74 @@
         pointer-events: auto !important;
     }
 }
+
+/* ============================================
+   Canvas Zoom Slider Styling (Light / Dark)
+   ============================================ */
+
+.canvas-zoom-slider {
+    appearance: none;
+    -webkit-appearance: none;
+    height: 4px;
+    border-radius: 9999px;
+    outline: none;
+    transition: background 0.15s ease;
+}
+
+.canvas-zoom-slider-light {
+    background: linear-gradient(to right, #84cc16 0%, #84cc16 var(--slider-progress, 50%), #e4e4e7 var(--slider-progress, 50%), #e4e4e7 100%);
+}
+
+.canvas-zoom-slider-dark {
+    background: linear-gradient(to right, #a3e635 0%, #a3e635 var(--slider-progress, 50%), #3f3f46 var(--slider-progress, 50%), #3f3f46 100%);
+}
+
+.canvas-zoom-slider::-webkit-slider-thumb {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 9999px;
+    cursor: pointer;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.canvas-zoom-slider::-webkit-slider-thumb:hover {
+    transform: scale(1.12);
+}
+
+.canvas-zoom-slider-light::-webkit-slider-thumb {
+    background: #ffffff;
+    border: 2.5px solid #84cc16;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+}
+
+.canvas-zoom-slider-dark::-webkit-slider-thumb {
+    background: #a3e635;
+    border: 2px solid #18181b;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.canvas-zoom-slider::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 9999px;
+    cursor: pointer;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.canvas-zoom-slider::-moz-range-thumb:hover {
+    transform: scale(1.12);
+}
+
+.canvas-zoom-slider-light::-moz-range-thumb {
+    background: #ffffff;
+    border: 2.5px solid #84cc16;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
+}
+
+.canvas-zoom-slider-dark::-moz-range-thumb {
+    background: #a3e635;
+    border: 2px solid #18181b;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}

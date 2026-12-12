@@ -4,15 +4,54 @@ import { uploadImageSourceToImgbb } from "./sd2Assets";
 import { uploadAudioToTmpFiles } from "../../tmpFilesAudio";
 
 const SD25_DEFAULT_BASE_URL = "https://maxforai.top";
-const SD25_DEFAULT_MODEL_ID = "XB-SD2.5-30参";
+export const SD20_PRIMARY_MODEL_ID = "MF-seedance-2.0";
+export const SD20_HY_MODEL_ID = "HY-Seedance-2.0-720";
+const SD20_DEFAULT_MODEL_ID = SD20_PRIMARY_MODEL_ID;
+const SD20_FAST_DEFAULT_MODEL_ID = "HJ-seedance-2.0-fast";
+export const SD25_PRIMARY_MODEL_ID = "特惠HJ-seedance2.5-";
+export const SD25_MF_MODEL_ID = "MF-seedance-2.5";
+export const SD25_AZ_MODEL_ID = "AZ-SD2.5";
+export const SD25_FALLBACK_MODEL_ID = "XB-SD2.5-30参";
+const SD25_PRIMARY_DEFAULT_MODEL_ID = SD25_PRIMARY_MODEL_ID;
+const SD25_FALLBACK_DEFAULT_MODEL_ID = SD25_FALLBACK_MODEL_ID;
 const SD25_FAST_DEFAULT_MODEL_ID = "官转sd2.5Flash-条";
 const SD25_DEFAULT_CREATE_ENDPOINT = "/v1/videos";
 const SD25_DEFAULT_QUERY_ENDPOINT = "/v1/videos/{task_id}";
 const SD25_DEFAULT_DOWNLOAD_ENDPOINT = "/v1/v/{task_id}";
 
 const SD25_ALLOWED_RATIOS = new Set(["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]);
+const SD20_HY_ALLOWED_RATIOS = new Set(["16:9", "9:16", "1:1"]);
+const SD20_FAST_ALLOWED_RATIOS = new Set(["16:9", "9:16", "4:3", "3:4", "1:1", "21:9", "auto"]);
+const SD20_RESOLUTION_MAP: Record<string, string> = {
+    "480p": "480p",
+    "720p": "720p",
+    "1080p": "1080p",
+    "4k": "4K",
+};
+const SD20_FAST_ALLOWED_RESOLUTIONS = new Set(["480p", "720p"]);
+const SD25_PRIMARY_ALLOWED_RESOLUTIONS = new Set(["480p", "720p", "1080p"]);
 const SD25_FAST_ALLOWED_RESOLUTIONS = new Set(["480p", "720p"]);
+const SD20_MAX_PROMPT_LENGTH = 10000;
 const SD25_MAX_PROMPT_LENGTH = 20000;
+const SD25_MF_MAX_PROMPT_LENGTH = 15000;
+const SD25_AZ_MAX_PROMPT_LENGTH = 25000;
+const SD20_MAX_IMAGES = 9;
+const SD20_MAX_VIDEOS = 3;
+const SD20_MAX_AUDIOS = 3;
+const SD20_MAX_MIXED = 15;
+const SD20_FAST_MAX_IMAGES = 9;
+const SD20_FAST_MAX_AUDIOS = 3;
+const SD20_FAST_MAX_MIXED = 12;
+const SD20_FAST_MIN_AUDIO_SEC = 2;
+const SD20_FAST_MAX_AUDIO_SEC = 15;
+const SD20_FAST_MAX_AUDIO_TOTAL_SEC = 15;
+const SD25_PRIMARY_MAX_IMAGES = 30;
+const SD25_PRIMARY_MAX_AUDIOS = 10;
+const SD25_PRIMARY_MAX_MIXED = 50;
+const SD25_MF_MAX_IMAGES = 30;
+const SD25_MF_MAX_VIDEOS = 10;
+const SD25_MF_MAX_AUDIOS = 10;
+const SD25_MF_MAX_MIXED = 50;
 const SD25_MAX_IMAGES = 30;
 const SD25_MAX_VIDEOS = 10;
 const SD25_MAX_AUDIOS = 10;
@@ -39,6 +78,205 @@ const SD25_MAX_POLL_ATTEMPTS = 240;
 const SD25_MAX_CONSECUTIVE_POLL_ERRORS = 12;
 const SD25_MAX_CONSECUTIVE_AUTH_ERRORS = 3;
 
+export interface SD25RouteOption {
+    id: "primary" | "mf" | "official" | "fallback" | "hy" | "mo";
+    label: string;
+    badge: string;
+    modelId: string;
+    description: string;
+}
+
+export const SD20_ROUTES: SD25RouteOption[] = [
+    {
+        id: "primary",
+        label: "默认主线路（MF）",
+        badge: "推荐",
+        modelId: SD20_PRIMARY_MODEL_ID,
+        description: "480p/720p/1080p/4K · 4–15秒 · 9图3视频3音频 · 支持6种画面比例",
+    },
+    {
+        id: "hy",
+        label: "不卡脸线路（HY）",
+        badge: "不卡脸",
+        modelId: SD20_HY_MODEL_ID,
+        description: "720p · 4–15秒 · 9图3视频3音频 · 原生不卡脸 · 16:9/9:16/1:1",
+    },
+];
+
+export const SD25_ROUTES: SD25RouteOption[] = [
+    {
+        id: "primary",
+        label: "默认主线路（特惠）",
+        badge: "推荐",
+        modelId: SD25_PRIMARY_MODEL_ID,
+        description: "480p/720p/1080p · 4–30秒 · 30图10音频 · 支持首尾帧 · 速度快不卡脸",
+    },
+    {
+        id: "mf",
+        label: "全能线路（MF）",
+        badge: "1080p特惠",
+        modelId: SD25_MF_MODEL_ID,
+        description: "480p/720p/1080p · 4–30秒 · 30图/10视频/10音频（合计≤50）",
+    },
+    {
+        id: "official",
+        label: "官转线路（AZ）",
+        badge: "官转",
+        modelId: SD25_AZ_MODEL_ID,
+        description: "720p · 4–30秒 · 30图10音频 · 支持首尾帧 · 官转稳定",
+    },
+    {
+        id: "fallback",
+        label: "兜底线路（全能参考）",
+        badge: "兜底",
+        modelId: SD25_FALLBACK_MODEL_ID,
+        description: "720p · 4–30秒 · 30图/10视频/10音频（合计≤30）· 含视频参考自动切此线路",
+    },
+];
+
+export type SD25RouteHealthStatus =
+    | "idle"
+    | "checking"
+    | "available"
+    | "unauthorized"
+    | "auth_error"
+    | "error";
+
+export interface SD25RouteProbeResult {
+    modelId: string;
+    status: SD25RouteHealthStatus;
+    latencyMs?: number;
+    message: string;
+    checkedAt?: number;
+}
+
+export const checkRoutesStatus = async (
+    baseUrl: string,
+    apiKey: string,
+    routes: SD25RouteOption[]
+): Promise<Record<string, SD25RouteProbeResult>> => {
+    const trimmedKey = String(apiKey || "").trim();
+    const checkedAt = Date.now();
+    const buildAll = (
+        status: SD25RouteHealthStatus,
+        message: string,
+        latencyMs?: number
+    ): Record<string, SD25RouteProbeResult> => {
+        const result: Record<string, SD25RouteProbeResult> = {};
+        for (const route of routes) {
+            result[route.modelId] = {
+                modelId: route.modelId,
+                status,
+                latencyMs,
+                message,
+                checkedAt,
+            };
+        }
+        return result;
+    };
+
+    if (!trimmedKey) {
+        return buildAll("error", "未填写 API Key");
+    }
+
+    const url = constructUrl(String(baseUrl || "").trim() || SD25_DEFAULT_BASE_URL, "/v1/models");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    const startTime = typeof performance !== "undefined" ? performance.now() : Date.now();
+
+    try {
+        const res = await fetch(url, {
+            method: "GET",
+            headers: {
+                Authorization: `Bearer ${trimmedKey}`,
+                Accept: "application/json",
+            },
+            signal: controller.signal,
+        });
+        const elapsed = (typeof performance !== "undefined" ? performance.now() : Date.now()) - startTime;
+        const latencyMs = Math.max(1, Math.round(elapsed));
+
+        if (res.status === 401 || res.status === 403) {
+            return buildAll("auth_error", "API Key 无效或未授权", latencyMs);
+        }
+        if (!res.ok) {
+            return buildAll("error", `网关异常 (HTTP ${res.status})`, latencyMs);
+        }
+
+        let json: any = null;
+        try {
+            json = await res.json();
+        } catch {
+            return buildAll("available", `网关在线 · ${latencyMs}ms`, latencyMs);
+        }
+
+        const rawList = Array.isArray(json?.data)
+            ? json.data
+            : Array.isArray(json?.models)
+                ? json.models
+                : Array.isArray(json?.data?.models)
+                    ? json.data.models
+                    : [];
+
+        const extractedIds = rawList
+            .map((item: any) =>
+                String(
+                    typeof item === "string"
+                        ? item
+                        : item?.id || item?.model || item?.name || ""
+                ).trim()
+            )
+            .filter(Boolean);
+
+        if (extractedIds.length === 0) {
+            return buildAll("available", `网关在线 · ${latencyMs}ms`, latencyMs);
+        }
+
+        const lowerSet = new Set(extractedIds.map((id: string) => id.toLowerCase()));
+        const result: Record<string, SD25RouteProbeResult> = {};
+        for (const route of routes) {
+            const matched =
+                extractedIds.includes(route.modelId) ||
+                lowerSet.has(route.modelId.toLowerCase());
+            result[route.modelId] = matched
+                ? {
+                      modelId: route.modelId,
+                      status: "available",
+                      latencyMs,
+                      message: `可用 · ${latencyMs}ms`,
+                      checkedAt,
+                  }
+                : {
+                      modelId: route.modelId,
+                      status: "unauthorized",
+                      latencyMs,
+                      message: "当前令牌未开通该线路",
+                      checkedAt,
+                  };
+        }
+        return result;
+    } catch (err: any) {
+        const isAbort = err?.name === "AbortError";
+        return buildAll("error", isAbort ? "检测超时（12s）" : "网络连接失败");
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
+export const checkSD25RoutesStatus = async (
+    baseUrl: string,
+    apiKey: string
+): Promise<Record<string, SD25RouteProbeResult>> => {
+    return await checkRoutesStatus(baseUrl, apiKey, SD25_ROUTES);
+};
+
+export const checkSD20RoutesStatus = async (
+    baseUrl: string,
+    apiKey: string
+): Promise<Record<string, SD25RouteProbeResult>> => {
+    return await checkRoutesStatus(baseUrl, apiKey, SD20_ROUTES);
+};
+
 export interface SD25MediaInput {
     src: string;
     isVideo?: boolean;
@@ -53,7 +291,11 @@ const generateIdempotencyKey = (): string => {
     return `sd25-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
 };
 
-const normalizeSD25Prompt = (prompt: string, label: string = "SD 2.5"): string => {
+const normalizeSD25Prompt = (
+    prompt: string,
+    label: string = "SD 2.5",
+    maxLength: number = SD25_MAX_PROMPT_LENGTH
+): string => {
     const normalized = String(prompt || "")
         .replace(/@(image|video|audio)\s+(\d+)/gi, (_match, kind: string, index: string) => {
             return `@${kind.toLowerCase()}${index}`;
@@ -66,25 +308,60 @@ const normalizeSD25Prompt = (prompt: string, label: string = "SD 2.5"): string =
     if (!normalized) {
         throw new Error(`${label} 提示词不能为空。`);
     }
-    if (normalized.length > SD25_MAX_PROMPT_LENGTH) {
-        throw new Error(`${label} 提示词长度不能超过 ${SD25_MAX_PROMPT_LENGTH} 字符。`);
+    if (normalized.length > maxLength) {
+        throw new Error(`${label} 提示词长度不能超过 ${maxLength} 字符。`);
     }
     return normalized;
 };
 
-const parseSD25Duration = (duration: string, defaultSeconds: number = 4, label: string = "SD 2.5"): number => {
+const parseSD25Duration = (
+    duration: string,
+    defaultSeconds: number = 4,
+    label: string = "SD 2.5",
+    maxSeconds: number = 30
+): number => {
     const raw = String(duration || "").trim();
     if (!raw) return defaultSeconds;
     const parsed = parseInt(raw, 10);
-    if (!Number.isFinite(parsed) || parsed < 4 || parsed > 30) {
-        throw new Error(`${label} 输出时长仅支持 4–30 秒整数。`);
+    if (!Number.isFinite(parsed) || parsed < 4 || parsed > maxSeconds) {
+        throw new Error(`${label} 输出时长仅支持 4–${maxSeconds} 秒整数。`);
     }
     return parsed;
+};
+
+const normalizeSD20Resolution = (resolution: string): string => {
+    const normalized = String(resolution || "").trim().toLowerCase();
+    return SD20_RESOLUTION_MAP[normalized] || "480p";
+};
+
+const normalizeSD20HyRatio = (aspectRatio: string): string => {
+    const value = String(aspectRatio || "").trim();
+    return SD20_HY_ALLOWED_RATIOS.has(value) ? value : "16:9";
+};
+
+const normalizeSD20FastRatio = (aspectRatio: string): string => {
+    const value = String(aspectRatio || "").trim();
+    return SD20_FAST_ALLOWED_RATIOS.has(value) ? value : "16:9";
+};
+
+const normalizeSD20FastResolution = (resolution: string): string => {
+    const normalized = String(resolution || "").trim().toLowerCase();
+    return SD20_FAST_ALLOWED_RESOLUTIONS.has(normalized) ? normalized : "720p";
 };
 
 const normalizeSD25FastResolution = (resolution: string): string => {
     const normalized = String(resolution || "").trim().toLowerCase();
     return SD25_FAST_ALLOWED_RESOLUTIONS.has(normalized) ? normalized : "480p";
+};
+
+const normalizeSD25PrimaryResolution = (resolution: string): string => {
+    const normalized = String(resolution || "").trim().toLowerCase();
+    return SD25_PRIMARY_ALLOWED_RESOLUTIONS.has(normalized) ? normalized : "720p";
+};
+
+const normalizeSD25MfResolution = (resolution: string): string => {
+    const normalized = String(resolution || "").trim().toLowerCase();
+    return SD25_PRIMARY_ALLOWED_RESOLUTIONS.has(normalized) ? normalized : "480p";
 };
 
 const normalizeSD25Ratio = (aspectRatio: string): string => {
@@ -451,6 +728,22 @@ const prepareSD25Inputs = async (
     return await resolvePublicReferenceUrls(rawImages, rawVideos, rawAudios, "SD 2.5", true);
 };
 
+const prepareSD25MfInputs = async (
+    inputs: SD25MediaInput[]
+): Promise<{ images: string[]; videos: string[]; audios: string[] }> => {
+    const { rawImages, rawVideos, rawAudios } = splitRawMediaInputs(inputs);
+
+    validateInputCounts(
+        rawImages,
+        rawVideos,
+        rawAudios,
+        { images: SD25_MF_MAX_IMAGES, videos: SD25_MF_MAX_VIDEOS, audios: SD25_MF_MAX_AUDIOS, mixed: SD25_MF_MAX_MIXED },
+        "SD 2.5 (MF)"
+    );
+
+    return await resolvePublicReferenceUrls(rawImages, rawVideos, rawAudios, "SD 2.5 (MF)", false);
+};
+
 const prepareSD25FastInputs = async (
     inputs: SD25MediaInput[]
 ): Promise<{ images: string[]; videos: string[]; audios: string[] }> => {
@@ -465,6 +758,98 @@ const prepareSD25FastInputs = async (
     );
 
     return await resolvePublicReferenceUrls(rawImages, rawVideos, rawAudios, "SD 2.5 Fast", false);
+};
+
+const prepareSD20Inputs = async (
+    inputs: SD25MediaInput[]
+): Promise<{ images: string[]; videos: string[]; audios: string[] }> => {
+    const { rawImages, rawVideos, rawAudios } = splitRawMediaInputs(inputs);
+
+    validateInputCounts(
+        rawImages,
+        rawVideos,
+        rawAudios,
+        { images: SD20_MAX_IMAGES, videos: SD20_MAX_VIDEOS, audios: SD20_MAX_AUDIOS, mixed: SD20_MAX_MIXED },
+        "SD 2.0"
+    );
+
+    return await resolvePublicReferenceUrls(rawImages, rawVideos, rawAudios, "SD 2.0", false);
+};
+
+const prepareSD20FastInputs = async (
+    inputs: SD25MediaInput[]
+): Promise<{ images: string[]; audios: string[] }> => {
+    const { rawImages, rawVideos, rawAudios } = splitRawMediaInputs(inputs);
+
+    if (rawVideos.length > 0) {
+        throw new Error("SD 2.0 Fast 不支持参考视频（仅支持最多 9 张图片和 3 段音频）。");
+    }
+
+    validateInputCounts(
+        rawImages,
+        rawVideos,
+        rawAudios,
+        { images: SD20_FAST_MAX_IMAGES, videos: 0, audios: SD20_FAST_MAX_AUDIOS, mixed: SD20_FAST_MAX_MIXED },
+        "SD 2.0 Fast"
+    );
+
+    if (rawAudios.length > 0) {
+        const audioDurations = await Promise.all(rawAudios.map((item) => probeItemDuration(item, "audio")));
+        let totalAudioSeconds = 0;
+        for (let i = 0; i < audioDurations.length; i++) {
+            const d = audioDurations[i];
+            if (d === null) continue;
+            if (d < SD20_FAST_MIN_AUDIO_SEC || d > SD20_FAST_MAX_AUDIO_SEC) {
+                throw new Error(`SD 2.0 Fast 第 ${i + 1} 段参考音频时长为 ${d.toFixed(1)} 秒，每段需在 ${SD20_FAST_MIN_AUDIO_SEC}–${SD20_FAST_MAX_AUDIO_SEC} 秒之间。`);
+            }
+            totalAudioSeconds += d;
+        }
+        if (totalAudioSeconds > SD20_FAST_MAX_AUDIO_TOTAL_SEC) {
+            throw new Error(`SD 2.0 Fast 参考音频合计实测时长为 ${totalAudioSeconds.toFixed(1)} 秒，不能超过 ${SD20_FAST_MAX_AUDIO_TOTAL_SEC} 秒。`);
+        }
+    }
+
+    const { images, audios } = await resolvePublicReferenceUrls(rawImages, [], rawAudios, "SD 2.0 Fast", false);
+    return { images, audios };
+};
+
+const prepareSD25PrimaryInputs = async (
+    inputs: SD25MediaInput[],
+    label: string = "SD 2.5",
+    enforceMinAudioSec: boolean = true
+): Promise<{ images: string[]; audios: string[] }> => {
+    const { rawImages, rawVideos, rawAudios } = splitRawMediaInputs(inputs);
+
+    if (rawVideos.length > 0) {
+        throw new Error(`${label} 当前线路不支持参考视频（将自动切换至兜底线路）。`);
+    }
+
+    validateInputCounts(
+        rawImages,
+        rawVideos,
+        rawAudios,
+        { images: SD25_PRIMARY_MAX_IMAGES, videos: 0, audios: SD25_PRIMARY_MAX_AUDIOS, mixed: SD25_PRIMARY_MAX_MIXED },
+        label
+    );
+
+    if (rawAudios.length > 0) {
+        const audioDurations = await Promise.all(rawAudios.map((item) => probeItemDuration(item, "audio")));
+        let totalAudioSeconds = 0;
+        for (let i = 0; i < audioDurations.length; i++) {
+            const d = audioDurations[i];
+            if (d === null) continue;
+            if (enforceMinAudioSec && (d < SD25_MIN_REF_DURATION_SEC || d > SD25_MAX_REF_DURATION_SEC)) {
+                throw new Error(`${label} 第 ${i + 1} 段参考音频时长为 ${d.toFixed(1)} 秒，每段需在 ${SD25_MIN_REF_DURATION_SEC}–${SD25_MAX_REF_DURATION_SEC} 秒之间。`);
+            }
+            totalAudioSeconds += d;
+        }
+        if (totalAudioSeconds > SD25_MAX_AUDIO_TOTAL_SEC) {
+            throw new Error(`${label} 参考音频合计实测时长为 ${totalAudioSeconds.toFixed(1)} 秒，不能超过 ${SD25_MAX_AUDIO_TOTAL_SEC} 秒。`);
+        }
+    }
+
+    const { images, audios } = await resolvePublicReferenceUrls(rawImages, [], rawAudios, label, false);
+    return { images, audios };
 };
 
 const extractSD25TaskId = (payload: any): string => {
@@ -653,7 +1038,9 @@ const submitAndPollSD25Task = async (
     if (!taskId) {
         const status = extractSD25Status(createResponse);
         if (["failed", "failure", "error", "cancelled", "canceled", "expired"].includes(status)) {
-            throw new Error(`${label} failed: ${extractSD25Error(createResponse)}`);
+            const terminalError = new Error(`${label} failed: ${extractSD25Error(createResponse)}`);
+            (terminalError as any).isTerminalFailure = true;
+            throw terminalError;
         }
         throw new Error(`${label} did not return task_id: ${JSON.stringify(createResponse)}`);
     }
@@ -714,7 +1101,9 @@ const submitAndPollSD25Task = async (
             ["failed", "failure", "error", "cancelled", "canceled", "expired"].includes(status) ||
             ["failed", "error", "expired"].includes(deliveryStatus)
         ) {
-            throw new Error(`${label} failed: ${extractSD25Error(check)}`);
+            const terminalError = new Error(`${label} failed: ${extractSD25Error(check)}`);
+            (terminalError as any).isTerminalFailure = true;
+            throw terminalError;
         }
 
         if (deliveryStatus) {
@@ -732,7 +1121,7 @@ const submitAndPollSD25Task = async (
     throw new Error(`${label} generation timed out`);
 };
 
-export const generateSD25Video = async (
+export const generateSD25FallbackVideo = async (
     config: ModelConfig,
     prompt: string,
     aspectRatio: string,
@@ -740,14 +1129,14 @@ export const generateSD25Video = async (
     duration: string,
     inputMedia: SD25MediaInput[]
 ): Promise<string> => {
-    const normalizedPrompt = normalizeSD25Prompt(prompt, "SD 2.5");
-    const durationSeconds = parseSD25Duration(duration, 4, "SD 2.5");
+    const normalizedPrompt = normalizeSD25Prompt(prompt, "SD 2.5 兜底");
+    const durationSeconds = parseSD25Duration(duration, 4, "SD 2.5 兜底");
     const normalizedRatio = normalizeSD25Ratio(aspectRatio);
 
     const { images, videos, audios } = await prepareSD25Inputs(inputMedia || [], durationSeconds);
 
     const payload: Record<string, any> = {
-        model: String(config.modelId || SD25_DEFAULT_MODEL_ID).trim() || SD25_DEFAULT_MODEL_ID,
+        model: String(config.modelId || SD25_FALLBACK_DEFAULT_MODEL_ID).trim() || SD25_FALLBACK_DEFAULT_MODEL_ID,
         prompt: normalizedPrompt,
         duration: durationSeconds,
         resolution: "720p",
@@ -758,7 +1147,138 @@ export const generateSD25Video = async (
     if (videos.length > 0) payload.videos = videos;
     if (audios.length > 0) payload.audios = audios;
 
-    return await submitAndPollSD25Task(config, payload, "SD 2.5");
+    return await submitAndPollSD25Task(config, payload, "SD 2.5 兜底");
+};
+
+const resolveSD25FallbackConfig = (primaryConfig: ModelConfig): ModelConfig => {
+    return {
+        ...primaryConfig,
+        baseUrl: primaryConfig.baseUrl || SD25_DEFAULT_BASE_URL,
+        modelId: SD25_FALLBACK_DEFAULT_MODEL_ID,
+        endpoint: SD25_DEFAULT_CREATE_ENDPOINT,
+        queryEndpoint: SD25_DEFAULT_QUERY_ENDPOINT,
+        downloadEndpoint: SD25_DEFAULT_DOWNLOAD_ENDPOINT,
+    };
+};
+
+const shouldFallbackFromPrimarySD25 = (error: any): boolean => {
+    if (error?.isTerminalFailure === true) return true;
+    const status = Number(error?.status);
+    return status === 400 || status === 403 || status === 429;
+};
+
+export const generateSD25Video = async (
+    config: ModelConfig,
+    prompt: string,
+    aspectRatio: string,
+    resolution: string,
+    duration: string,
+    inputMedia: SD25MediaInput[],
+    isStartEndMode: boolean = false
+): Promise<string> => {
+    const rawSplit = splitRawMediaInputs(inputMedia || []);
+    const parsedDuration = parseInt(String(duration || "").trim(), 10);
+    const hasHeavyOrMediaRefs = rawSplit.rawImages.length > 9 || rawSplit.rawVideos.length > 0 || rawSplit.rawAudios.length > 0;
+    const fallbackDuration =
+        Number.isFinite(parsedDuration) && parsedDuration >= (hasHeavyOrMediaRefs ? 5 : 4)
+            ? `${parsedDuration}s`
+            : hasHeavyOrMediaRefs
+                ? "5s"
+                : "4s";
+
+    const selectedModelId = String(config.modelId || SD25_PRIMARY_DEFAULT_MODEL_ID).trim() || SD25_PRIMARY_DEFAULT_MODEL_ID;
+    if (selectedModelId === SD25_FALLBACK_DEFAULT_MODEL_ID) {
+        return await generateSD25FallbackVideo(config, prompt, aspectRatio, "720p", fallbackDuration, inputMedia || []);
+    }
+
+    const allowAutoFallback = config.fallbackEnabled !== false;
+
+    if (selectedModelId === SD25_MF_MODEL_ID) {
+        const routeLabel = "SD 2.5 (MF)";
+        const normalizedPrompt = normalizeSD25Prompt(prompt, routeLabel, SD25_MF_MAX_PROMPT_LENGTH);
+        const durationSeconds = parseSD25Duration(duration, 4, routeLabel, 30);
+        const normalizedRatio = normalizeSD25Ratio(aspectRatio);
+        const normalizedResolution = normalizeSD25MfResolution(resolution);
+
+        const { images, videos, audios } = await prepareSD25MfInputs(inputMedia || []);
+
+        const payload: Record<string, any> = {
+            model: selectedModelId,
+            prompt: normalizedPrompt,
+            duration: durationSeconds,
+            aspect_ratio: normalizedRatio,
+            resolution: normalizedResolution,
+        };
+
+        if (images.length > 0) payload.images = images;
+        if (videos.length > 0) payload.videos = videos;
+        if (audios.length > 0) payload.audios = audios;
+
+        try {
+            return await submitAndPollSD25Task(config, payload, routeLabel);
+        } catch (primaryError: any) {
+            const canUseFallback = !(rawSplit.rawAudios.length > 0 && rawSplit.rawImages.length === 0);
+            if (!allowAutoFallback || !canUseFallback || !shouldFallbackFromPrimarySD25(primaryError)) {
+                throw primaryError;
+            }
+            console.warn(`[${routeLabel}] 当前线路失败，自动切换至 ${SD25_FALLBACK_MODEL_ID} 兜底线路:`, primaryError);
+            const fallbackConfig = resolveSD25FallbackConfig(config);
+            return await generateSD25FallbackVideo(fallbackConfig, prompt, aspectRatio, "720p", fallbackDuration, inputMedia || []);
+        }
+    }
+
+    const isAzRoute = selectedModelId === SD25_AZ_MODEL_ID;
+
+    if (rawSplit.rawVideos.length > 0) {
+        if (!allowAutoFallback) {
+            throw new Error(`SD 2.5 当前线路（${selectedModelId}）不支持参考视频，请切换至兜底线路（${SD25_FALLBACK_MODEL_ID}）或开启自动切换兜底线路。`);
+        }
+        const fallbackConfig = resolveSD25FallbackConfig(config);
+        return await generateSD25FallbackVideo(fallbackConfig, prompt, aspectRatio, "720p", fallbackDuration, inputMedia || []);
+    }
+
+    const routeLabel = isAzRoute ? "SD 2.5 (AZ)" : "SD 2.5";
+    const normalizedPrompt = normalizeSD25Prompt(
+        prompt,
+        routeLabel,
+        isAzRoute ? SD25_AZ_MAX_PROMPT_LENGTH : SD25_MAX_PROMPT_LENGTH
+    );
+    const durationSeconds = parseSD25Duration(duration, 5, routeLabel);
+    const normalizedRatio = normalizeSD25Ratio(aspectRatio);
+    const normalizedResolution = isAzRoute ? "720p" : normalizeSD25PrimaryResolution(resolution);
+
+    const { images, audios } = await prepareSD25PrimaryInputs(inputMedia || [], routeLabel, !isAzRoute);
+
+    const payload: Record<string, any> = {
+        model: selectedModelId,
+        prompt: normalizedPrompt,
+        duration: durationSeconds,
+        aspect_ratio: normalizedRatio,
+        resolution: normalizedResolution,
+    };
+
+    if (isStartEndMode && images.length > 0) {
+        payload.first_frame = images[0];
+        if (images.length > 1) {
+            payload.last_frame = images[images.length - 1];
+        }
+    } else if (images.length > 0) {
+        payload.images = images;
+    }
+
+    if (audios.length > 0) payload.audios = audios;
+
+    try {
+        return await submitAndPollSD25Task(config, payload, routeLabel);
+    } catch (primaryError: any) {
+        const canUseFallback = !(rawSplit.rawAudios.length > 0 && rawSplit.rawImages.length === 0);
+        if (!allowAutoFallback || !canUseFallback || !shouldFallbackFromPrimarySD25(primaryError)) {
+            throw primaryError;
+        }
+        console.warn(`[${routeLabel}] 当前线路失败，自动切换至 ${SD25_FALLBACK_MODEL_ID} 兜底线路:`, primaryError);
+        const fallbackConfig = resolveSD25FallbackConfig(config);
+        return await generateSD25FallbackVideo(fallbackConfig, prompt, aspectRatio, "720p", fallbackDuration, inputMedia || []);
+    }
 };
 
 export const generateSD25FastVideo = async (
@@ -789,4 +1309,80 @@ export const generateSD25FastVideo = async (
     if (audios.length > 0) payload.audios = audios;
 
     return await submitAndPollSD25Task(config, payload, "SD 2.5 Fast");
+};
+
+export const generateSD20Video = async (
+    config: ModelConfig,
+    prompt: string,
+    aspectRatio: string,
+    resolution: string,
+    duration: string,
+    inputMedia: SD25MediaInput[]
+): Promise<string> => {
+    const selectedModelId = String(config.modelId || SD20_DEFAULT_MODEL_ID).trim() || SD20_DEFAULT_MODEL_ID;
+    const isHyRoute = selectedModelId === SD20_HY_MODEL_ID;
+    const routeLabel = isHyRoute ? "SD 2.0 (HY)" : "SD 2.0";
+
+    const normalizedPrompt = normalizeSD25Prompt(
+        prompt,
+        routeLabel,
+        isHyRoute ? 100000 : SD20_MAX_PROMPT_LENGTH
+    );
+    const durationSeconds = parseSD25Duration(duration, 4, routeLabel, 15);
+    const normalizedRatio = isHyRoute ? normalizeSD20HyRatio(aspectRatio) : normalizeSD25Ratio(aspectRatio);
+    const normalizedResolution = isHyRoute ? "720p" : normalizeSD20Resolution(resolution);
+
+    const { images, videos, audios } = await prepareSD20Inputs(inputMedia || []);
+
+    const payload: Record<string, any> = {
+        model: selectedModelId,
+        prompt: normalizedPrompt,
+        duration: durationSeconds,
+        resolution: normalizedResolution,
+        aspect_ratio: normalizedRatio,
+    };
+
+    if (images.length > 0) payload.images = images;
+    if (videos.length > 0) payload.videos = videos;
+    if (audios.length > 0) payload.audios = audios;
+
+    return await submitAndPollSD25Task(config, payload, routeLabel);
+};
+
+export const generateSD20FastVideo = async (
+    config: ModelConfig,
+    prompt: string,
+    aspectRatio: string,
+    resolution: string,
+    duration: string,
+    inputMedia: SD25MediaInput[],
+    isStartEndMode: boolean = false
+): Promise<string> => {
+    const normalizedPrompt = normalizeSD25Prompt(prompt, "SD 2.0 Fast", SD25_MAX_PROMPT_LENGTH);
+    const durationSeconds = parseSD25Duration(duration, 5, "SD 2.0 Fast", 15);
+    const normalizedRatio = normalizeSD20FastRatio(aspectRatio);
+    const normalizedResolution = normalizeSD20FastResolution(resolution);
+
+    const { images, audios } = await prepareSD20FastInputs(inputMedia || []);
+
+    const payload: Record<string, any> = {
+        model: String(config.modelId || SD20_FAST_DEFAULT_MODEL_ID).trim() || SD20_FAST_DEFAULT_MODEL_ID,
+        prompt: normalizedPrompt,
+        duration: durationSeconds,
+        aspect_ratio: normalizedRatio,
+        resolution: normalizedResolution,
+    };
+
+    if (isStartEndMode && images.length > 0) {
+        payload.first_frame = images[0];
+        if (images.length > 1) {
+            payload.last_frame = images[images.length - 1];
+        }
+    } else if (images.length > 0) {
+        payload.images = images;
+    }
+
+    if (audios.length > 0) payload.audios = audios;
+
+    return await submitAndPollSD25Task(config, payload, "SD 2.0 Fast");
 };

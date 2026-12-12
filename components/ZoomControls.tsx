@@ -45,7 +45,18 @@ export const ZoomControls: React.FC<ZoomControlsProps> = ({
                 >
                     <Icons.Maximize2 size={16} />
                 </button>
-                <input type="range" min="0.4" max="2" step="0.1" value={transform.k} onChange={onZoomChange} className="w-20 h-1 accent-lime-500 cursor-pointer" />
+                <input
+                    type="range"
+                    min="0.4"
+                    max="2"
+                    step="0.1"
+                    value={transform.k}
+                    onChange={onZoomChange}
+                    className={`w-20 cursor-pointer canvas-zoom-slider ${isDark ? 'canvas-zoom-slider-dark' : 'canvas-zoom-slider-light'}`}
+                    style={{
+                        '--slider-progress': `${Math.min(100, Math.max(0, ((transform.k - 0.4) / 1.6) * 100))}%`,
+                    } as React.CSSProperties}
+                />
                 <span className={`text-xs font-mono w-8 text-right ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>{Math.round(transform.k * 100)}%</span>
             </div>
         </div>
