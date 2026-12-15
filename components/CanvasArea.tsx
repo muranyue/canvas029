@@ -5,6 +5,7 @@ import { NodeContent } from './Nodes/NodeContent';
 import { Minimap } from './Minimap';
 import { GroupToolbar } from './GroupToolbar';
 import { ConnectionsLayer } from './ConnectionsLayer';
+import { NodeSpawnRippleLayer } from './NodeSpawnRippleLayer';
 import { Icons } from './Icons';
 import { ErrorBoundary } from './ErrorBoundary';
 import type { AlignmentGuides } from '../hooks/useCanvasHandlers';
@@ -156,6 +157,7 @@ interface CanvasAreaProps {
     // Refs
     containerRef: React.RefObject<HTMLDivElement | null>;
     connectionStartRef: React.MutableRefObject<{ nodeId: string; type: 'source' | 'target' } | null>;
+    trySelectConnectionRef?: React.MutableRefObject<((clientX: number, clientY: number) => boolean) | null>;
     // State
     nodes: NodeData[];
     visibleNodes: NodeData[];
@@ -229,7 +231,7 @@ interface CanvasAreaProps {
 }
 
 const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
-    containerRef, connectionStartRef,
+    containerRef, connectionStartRef, trySelectConnectionRef,
     nodes, visibleNodes, visibleConnections, nodeById, transform, canvasBg,
     selectedNodeIds, selectedConnectionId, selectionBox, dragMode, bulkConnectSourceIds,
     draggingNodeIds, tempConnection, suggestedNodes, showMinimap, showColorPicker, nextGroupColor,
@@ -254,7 +256,7 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
     const singleGroupSelected = singleSelectedNodeId
         ? nodeById.get(singleSelectedNodeId)?.type === NodeType.GROUP
         : false;
-    const showGroupToolbar = isMultiSelect || singleGroupSelected;
+    const showGroupToolbar = (isMultiSelect || singleGroupSelected) && dragMode === 'NONE';
     const groupToolbarPos = showGroupToolbar ? getSelectionCenter(transform) : null;
     const bulkConnectSourceCount = useMemo(
         () => Array.from(selectedNodeIds).filter(id => {
@@ -291,10 +293,22 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
     }, [visibleNodes, draggingNodeIds]);
 
     useEffect(() => {
-        if (!singleSelectedNodeId || dragMode !== 'NONE') {
+        if (!singleSelectedNodeId) {
             setActiveControlNodeId(null);
             return;
         }
+        if (dragMode === 'PAN') {
+            // Keep already-mounted controls stable during PAN (avoid unmount/remount hitch),
+            // and cancel any pending mount timer so controls never mount mid-pan.
+            setActiveControlNodeId(prev => (prev === singleSelectedNodeId ? prev : null));
+            return;
+        }
+        if (dragMode !== 'NONE') {
+            setActiveControlNodeId(null);
+            return;
+        }
+
+        setActiveControlNodeId(prev => (prev === singleSelectedNodeId ? prev : null));
 
         const timer = window.setTimeout(() => {
             setActiveControlNodeId(singleSelectedNodeId);
@@ -361,7 +375,7 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
     return (
         <div
             ref={containerRef}
-            className={`flex-1 relative overflow-hidden grid-pattern ${dragMode === 'PAN' ? 'cursor-grabbing' : 'cursor-grab'}`}
+            className={`flex-1 relative overflow-hidden overscroll-none touch-none grid-pattern ${dragMode === 'PAN' ? 'cursor-grabbing' : 'cursor-grab'}`}
             style={{ backgroundColor: canvasBg, '--grid-color': isDark ? '#27272a' : '#E4E4E7' } as React.CSSProperties}
             onMouseDownCapture={handleMouseDownCapture}
             onMouseDown={handleMouseDown}
@@ -376,6 +390,13 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
         >
+            <NodeSpawnRippleLayer
+                transform={transform}
+                viewportSize={viewportSize}
+                isDark={isDark}
+                containerRef={containerRef}
+            />
+
             <ConnectionsLayer
                 connections={visibleConnections}
                 nodeById={nodeById}
@@ -386,6 +407,9 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
                 dragMode={dragMode}
                 connectionStartNodeId={connectionStartRef.current?.nodeId || null}
                 tempConnection={tempConnection}
+                containerRef={containerRef}
+                viewportSize={viewportSize}
+                trySelectConnectionRef={trySelectConnectionRef}
                 onSelectConnection={setSelectedConnectionId}
                 onRemoveConnection={removeConnection}
             />
@@ -412,7 +436,9 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
             {/* Canvas Content - Nodes */}
             <div
                 className="absolute origin-top-left"
-                style={{ transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.k})` }}
+                style={{
+                    transform: `translate3d(${transform.x}px, ${transform.y}px, 0) scale(${transform.k})`,
+                }}
             >
                 {/* Nodes */}
                 {renderedNodeList.map(node => {
@@ -504,14 +530,14 @@ const CanvasAreaComponent: React.FC<CanvasAreaProps> = ({
                     <input
                         type="range"
                         min="0.2"
-                        max="2"
-                        step="0.1"
+                        max="2.5"
+                        step="0.05"
                         value={transform.k}
                         onChange={handleZoom}
                         className={`w-20 cursor-pointer canvas-zoom-slider ${isDark ? 'canvas-zoom-slider-dark' : 'canvas-zoom-slider-light'}`}
                         style={{
                             touchAction: 'auto',
-                            '--slider-progress': `${Math.min(100, Math.max(0, ((transform.k - 0.2) / 1.8) * 100))}%`,
+                            '--slider-progress': `${Math.min(100, Math.max(0, ((transform.k - 0.2) / 2.3) * 100))}%`,
                         } as React.CSSProperties}
                     />
                     <span className={`text-xs font-mono w-8 text-right ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>{Math.round(transform.k * 100)}%</span>

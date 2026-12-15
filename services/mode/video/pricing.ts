@@ -1,5 +1,11 @@
-import { SD20_HY_MODEL_ID, SD25_AZ_MODEL_ID, SD25_FALLBACK_MODEL_ID, SD25_MF_MODEL_ID } from "./sd25";
-import { HAPPYWAN_MO_MODEL_ID } from "./happywan";
+import { SD20_HY_MODEL_ID, SD25_AZ_MODEL_ID, SD25_FALLBACK_MODEL_ID, SD25_MF_MODEL_ID, SD25_TR_MODEL_ID } from "./sd25";
+import {
+    HAPPYWAN_MO_MODEL_ID,
+    HAPPYWAN_PER_SECOND_MAX_DURATION_SEC,
+    HAPPYWAN_PER_SECOND_MODEL_ID,
+    parseHappyWanDurationSeconds,
+    resolveHappyWanEffectiveModelId,
+} from "./happywan";
 
 export interface VideoPriceEstimate {
     unitPrice: number;
@@ -12,6 +18,7 @@ export interface VideoPriceEstimate {
 export interface VideoPriceEstimateParams {
     modelName: string;
     resolution?: string;
+    duration?: string;
     count?: number;
     hasVideoInput?: boolean;
     totalRefVideoSeconds?: number | null;
@@ -112,6 +119,7 @@ const buildResult = (
 export const getPublishedVideoPriceEstimate = ({
     modelName,
     resolution,
+    duration,
     count = 1,
     hasVideoInput = false,
     totalRefVideoSeconds = null,
@@ -128,7 +136,8 @@ export const getPublishedVideoPriceEstimate = ({
         const isFallbackRoute = normalizedSd25ModelId === SD25_FALLBACK_MODEL_ID;
         const isAzRoute = normalizedSd25ModelId === SD25_AZ_MODEL_ID;
         const isMfRoute = normalizedSd25ModelId === SD25_MF_MODEL_ID;
-        const isAutoFallbackForVideo = !isFallbackRoute && !isMfRoute && !!hasVideoInput && sd25FallbackEnabled !== false;
+        const isTrRoute = normalizedSd25ModelId === SD25_TR_MODEL_ID;
+        const isAutoFallbackForVideo = !isFallbackRoute && !isMfRoute && !isTrRoute && !!hasVideoInput && sd25FallbackEnabled !== false;
 
         if (isFallbackRoute || isAutoFallbackForVideo) {
             const detail = isAutoFallbackForVideo
@@ -139,6 +148,10 @@ export const getPublishedVideoPriceEstimate = ({
 
         if (isAzRoute) {
             return buildResult(5.8, safeCount, "SD 2.5 官转线路（AZ-SD2.5 · 720p）¥5.8/次");
+        }
+
+        if (isTrRoute) {
+            return buildResult(4.5, safeCount, "SD 2.5 长提示词全能（TR-sd2.5 · 720p）¥4.5/次");
         }
 
         if (isMfRoute) {
@@ -199,7 +212,50 @@ export const getPublishedVideoPriceEstimate = ({
     }
 
     if (modelName === "HappyWan") {
-        if (String(happyWanModelId || "").trim() === HAPPYWAN_MO_MODEL_ID) {
+        const effectiveModelId = resolveHappyWanEffectiveModelId(happyWanModelId, duration);
+        if (effectiveModelId === HAPPYWAN_PER_SECOND_MODEL_ID) {
+            const durationSeconds = parseHappyWanDurationSeconds(duration, 5);
+            const effectiveRes = normalizedRes === "480p" || normalizedRes === "1080p" ? normalizedRes : "720p";
+            const perSecondRates: Record<string, number> = {
+                "480p": 0.12,
+                "720p": 0.18,
+                "1080p": 0.28,
+            };
+            const rate = perSecondRates[effectiveRes];
+            const isForcedByDuration = String(happyWanModelId || "").trim() !== HAPPYWAN_PER_SECOND_MODEL_ID;
+            const titlePrefix = isForcedByDuration
+                ? `HappyWan ≤${HAPPYWAN_PER_SECOND_MAX_DURATION_SEC}s自动按秒线路（${HAPPYWAN_PER_SECOND_MODEL_ID}`
+                : `HappyWan 按秒线路（${HAPPYWAN_PER_SECOND_MODEL_ID}`;
+
+            if (!hasVideoInput) {
+                const unitPrice = durationSeconds * rate;
+                return buildResult(
+                    unitPrice,
+                    safeCount,
+                    `${titlePrefix} · ${effectiveRes} · ${durationSeconds}s × ¥${rate}/s）¥${formatYuan(unitPrice)}/次`
+                );
+            }
+
+            if (typeof totalRefVideoSeconds === "number" && Number.isFinite(totalRefVideoSeconds) && totalRefVideoSeconds > 0) {
+                const refBilledSeconds = Math.ceil(totalRefVideoSeconds);
+                const unitPrice = (durationSeconds + refBilledSeconds) * rate;
+                return buildResult(
+                    unitPrice,
+                    safeCount,
+                    `${titlePrefix} · ${effectiveRes} · (${durationSeconds}s + 参考视频 ${refBilledSeconds}s) × ¥${rate}/s）¥${formatYuan(unitPrice)}/次`
+                );
+            }
+
+            const unitPrice = durationSeconds * rate;
+            return buildResult(
+                unitPrice,
+                safeCount,
+                `${titlePrefix} · ${effectiveRes} · ${durationSeconds}s × ¥${rate}/s + 参考视频按 ceil(总秒数) × ¥${rate}/秒 加收）`,
+                true
+            );
+        }
+
+        if (effectiveModelId === HAPPYWAN_MO_MODEL_ID) {
             const effectiveRes = normalizedRes === "1080p" ? "1080p" : "720p";
             const unitPrice = effectiveRes === "1080p" ? 5 : 3.5;
             const note = hasVideoInput ? " · 参考视频不加价" : "";

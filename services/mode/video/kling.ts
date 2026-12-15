@@ -1,6 +1,53 @@
 
-import { ModelConfig } from "../types";
+import type { PendingGenerationTask } from "../../../types";
+import { ModelConfig, type OnTaskCreatedCallback, type PollTaskOptions } from "../types";
 import { fetchThirdParty, constructUrl } from "../network";
+import { isAbortError, sleepWithAbort, throwIfAborted } from "../taskUtils";
+
+export const pollKlingTask = async (
+    config: ModelConfig,
+    task: PendingGenerationTask,
+    options?: PollTaskOptions
+): Promise<string> => {
+    const label = task.label || 'Kling';
+    const signal = options?.signal;
+    const pollUrl = task.queryUrl;
+
+    let attempts = 0;
+    while (attempts < 120) {
+        throwIfAborted(signal);
+        await sleepWithAbort(attempts === 0 && options?.immediateFirstPoll ? 400 : 5000, signal);
+
+        try {
+            const check = await fetchThirdParty(pollUrl, 'GET', null, config, { timeout: 10000 });
+            throwIfAborted(signal);
+            const innerStatus = check.data?.data?.task_status || check.data?.task_status || check.task_result?.task_status;
+            const rootStatus = check.task_status || check.status;
+            const status = (innerStatus || rootStatus || '').toString().toLowerCase();
+
+            if (['succeed', 'success', 'completed'].includes(status)) {
+                const videos = check.data?.data?.task_result?.videos || check.data?.task_result?.videos || check.task_result?.videos;
+                if (videos && videos[0]?.url) return videos[0].url;
+
+                const images = check.data?.data?.task_result?.images || check.data?.task_result?.images || check.task_result?.images;
+                if (images && images[0]?.url) return images[0].url;
+
+                if (check.data?.url) return check.data.url;
+                if (check.url) return check.url;
+
+                throw new Error(`${label} succeeded but no URL found in response.`);
+            } else if (['failed', 'failure'].includes(status)) {
+                const msg = check.data?.data?.task_status_msg || check.task_status_msg || check.fail_reason || 'Unknown error';
+                throw new Error(`${label} failed: ${msg}`);
+            }
+        } catch (e: any) {
+            if (isAbortError(e)) throw e;
+            if (attempts > 110) throw e;
+        }
+        attempts++;
+    }
+    throw new Error(`${label} timed out`);
+};
 
 export const generateKlingO1Video = async (
     config: ModelConfig,
@@ -11,9 +58,11 @@ export const generateKlingO1Video = async (
     duration: string,
     inputImages: string[],
     isStartEndMode: boolean,
-    promptOptimize: boolean = false
+    promptOptimize: boolean = false,
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal }
 ): Promise<string> => {
-    const targetUrl = constructUrl(config.baseUrl, config.endpoint);
+    const baseUrl = config.baseUrl || '';
+    const targetUrl = constructUrl(baseUrl, config.endpoint);
     
     const mode = modelName.includes('Pro') ? 'pro' : 'std';
     const durationInt = parseInt(duration.replace('s', '')) || 5;
@@ -61,51 +110,25 @@ export const generateKlingO1Video = async (
 
     // Polling
     const qUrl = config.queryEndpoint 
-        ? constructUrl(config.baseUrl, config.queryEndpoint)
+        ? constructUrl(baseUrl, config.queryEndpoint)
         : `${targetUrl}/${taskId}`;
+    const finalUrl = qUrl.replace('{id}', encodeURIComponent(String(taskId))).replace('{task_id}', encodeURIComponent(String(taskId)));
 
-    let attempts = 0;
-    while (attempts < 120) {
-        await new Promise(r => setTimeout(r, 5000));
-        
-        // Handle {id} replacement if present in queryEndpoint
-        const finalUrl = qUrl.replace('{id}', taskId);
+    const pendingTask: PendingGenerationTask = {
+        taskId: String(taskId),
+        provider: 'kling',
+        kind: 'VIDEO',
+        modelName,
+        modelId: config.modelId,
+        label: 'Kling O1',
+        baseUrl,
+        queryUrl: finalUrl,
+        createdAt: Date.now(),
+        maxDurationMs: 120 * 5000,
+    };
+    options?.onTaskCreated?.(pendingTask);
 
-        try {
-            const check = await fetchThirdParty(finalUrl, 'GET', null, config, { timeout: 10000 });
-            
-            // Prioritize inner task_status if available (common in proxies where root status is API status)
-            // Structure might be check.data.data.task_status or check.data.task_status
-            const innerStatus = check.data?.data?.task_status || check.data?.task_status || check.task_result?.task_status;
-            const rootStatus = check.task_status || check.status;
-            const status = (innerStatus || rootStatus || '').toString().toLowerCase();
-
-            if (['succeed', 'success', 'completed'].includes(status)) {
-                // Return result
-                
-                // 1. Try Deepest Nesting (Wrapper -> Data -> TaskResult)
-                // matches user provided format: data.data.task_result.videos[0].url
-                const videos = check.data?.data?.task_result?.videos || check.data?.task_result?.videos || check.task_result?.videos;
-                if (videos && videos[0]?.url) return videos[0].url;
-
-                const images = check.data?.data?.task_result?.images || check.data?.task_result?.images || check.task_result?.images;
-                if (images && images[0]?.url) return images[0].url;
-                
-                // 2. Fallbacks for other structures
-                if (check.data?.url) return check.data.url;
-                if (check.url) return check.url;
-                
-                throw new Error("Kling O1 succeeded but no URL found in response.");
-            } else if (['failed', 'failure'].includes(status)) {
-                 const msg = check.data?.data?.task_status_msg || check.task_status_msg || check.fail_reason || 'Unknown error';
-                 throw new Error(`Kling O1 failed: ${msg}`);
-            }
-        } catch (e: any) {
-            if (attempts > 110) throw e;
-        }
-        attempts++;
-    }
-    throw new Error("Kling O1 timed out");
+    return await pollKlingTask(config, pendingTask, { signal: options?.signal });
 };
 
 export const generateKlingStandardVideo = async (
@@ -116,12 +139,14 @@ export const generateKlingStandardVideo = async (
     duration: string,
     inputImages: string[],
     isStartEndMode: boolean,
-    promptOptimize: boolean = false
+    promptOptimize: boolean = false,
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal }
 ): Promise<string> => {
+    const baseUrl = config.baseUrl || '';
     const isImage2Video = inputImages.length > 0;
     const endpointSuffix = isImage2Video ? '/image2video' : '/text2video';
     const baseEndpoint = config.endpoint.replace(/\/$/, '');
-    const targetUrl = constructUrl(config.baseUrl, baseEndpoint + endpointSuffix);
+    const targetUrl = constructUrl(baseUrl, baseEndpoint + endpointSuffix);
     const isV2_6 = config.modelId.includes('v2-6');
     let mode = modelName.includes('Pro') ? 'pro' : 'std';
     if (isV2_6) mode = 'pro';
@@ -160,33 +185,22 @@ export const generateKlingStandardVideo = async (
     let relativePollPath: string;
     if (config.queryEndpoint) relativePollPath = config.queryEndpoint;
     else relativePollPath = `${baseEndpoint}${endpointSuffix}/${taskId}`;
-    const finalPollUrlTemplate = constructUrl(config.baseUrl, relativePollPath);
+    const finalPollUrlTemplate = constructUrl(baseUrl, relativePollPath);
+    const currentUrl = finalPollUrlTemplate.replace('{id}', encodeURIComponent(String(taskId))).replace('{task_id}', encodeURIComponent(String(taskId)));
 
-    let attempts = 0;
-    while (attempts < 120) {
-        await new Promise(r => setTimeout(r, 5000));
-        const currentUrl = finalPollUrlTemplate.replace('{id}', taskId);
+    const pendingTask: PendingGenerationTask = {
+        taskId: String(taskId),
+        provider: 'kling',
+        kind: 'VIDEO',
+        modelName,
+        modelId: config.modelId,
+        label: 'Kling',
+        baseUrl,
+        queryUrl: currentUrl,
+        createdAt: Date.now(),
+        maxDurationMs: 120 * 5000,
+    };
+    options?.onTaskCreated?.(pendingTask);
 
-        try {
-            const check = await fetchThirdParty(currentUrl, 'GET', null, config, { timeout: 10000 });
-            const innerStatus = check.data?.data?.task_status || check.data?.task_status || check.task_result?.task_status;
-            const rootStatus = check.task_status || check.status;
-            const status = (innerStatus || rootStatus || '').toString().toLowerCase();
-
-            if (['succeed', 'success', 'completed'].includes(status)) {
-                const videos = check.data?.data?.task_result?.videos || check.data?.task_result?.videos || check.task_result?.videos;
-                if (videos && videos[0]?.url) return videos[0].url;
-                if (check.data?.url) return check.data.url;
-                if (check.url) return check.url;
-                throw new Error("Kling succeeded but no URL found.");
-            } else if (['failed', 'failure'].includes(status)) {
-                 const msg = check.data?.data?.task_status_msg || check.task_status_msg || check.fail_reason || 'Unknown error';
-                 throw new Error(`Kling failed: ${msg}`);
-            }
-        } catch (e: any) {
-            if (attempts > 110) throw e;
-        }
-        attempts++;
-    }
-    throw new Error("Kling timed out");
+    return await pollKlingTask(config, pendingTask, { signal: options?.signal });
 };

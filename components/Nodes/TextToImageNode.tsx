@@ -5,6 +5,12 @@ import { Icons } from '../Icons';
 import { getModelConfig, MODEL_REGISTRY } from '../../services/geminiService';
 import { IMAGE_HANDLERS } from '../../services/mode/image/configurations';
 import { getPublishedImagePriceEstimate } from '../../services/mode/video/pricing';
+import {
+    computeLivePriceEstimate,
+    fetchLivePricingCatalog,
+    getCachedLiveCatalogGroup,
+    getCachedLiveModelPricing,
+} from '../../services/mode/livePricing';
 import { LocalEditableTitle, LocalMediaStack, LoadingOverlay } from './Shared/LocalNodeComponents';
 import { ModelPickerPopover } from './Shared/ModelPickerPopover';
 import { ImageParamsPopover, BatchCountPopover, ReferenceInputStrip } from './Shared/NodeParamPopover';
@@ -41,6 +47,7 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
     const [isConfigured, setIsConfigured] = useState(true);
     const [imageModels, setImageModels] = useState<string[]>([]);
     const [configStatusMap, setConfigStatusMap] = useState<Record<string, boolean>>({});
+    const [configVersion, setConfigVersion] = useState(0);
     const [promptDraft, setPromptDraft] = useState(() => normalizePromptInput(data.prompt || ''));
     const inputRef = useRef<RichPromptEditorHandle>(null);
     const promptDraftRef = useRef(promptDraft);
@@ -68,6 +75,7 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
             }
         });
         setConfigStatusMap(statusMap);
+        setConfigVersion((v) => v + 1);
     }, [data.model]);
 
     const updateModels = useCallback(() => {
@@ -164,9 +172,74 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
         () => (supportedRatios.includes('1:1') ? '1:1' : (supportedRatios[0] || '16:9')),
         [supportedRatios]
     );
+    const [livePricingVersion, setLivePricingVersion] = useState(0);
+    const [isRefreshingPrice, setIsRefreshingPrice] = useState(false);
+
+    useEffect(() => {
+        const handleLivePricingUpdate = () => setLivePricingVersion((v) => v + 1);
+        window.addEventListener('livePricingUpdated', handleLivePricingUpdate);
+        return () => window.removeEventListener('livePricingUpdated', handleLivePricingUpdate);
+    }, []);
+
+    const currentModelConfig = useMemo(
+        () => getModelConfig(currentModel),
+        [currentModel, configVersion]
+    );
+
+    useEffect(() => {
+        if (!isSelectedAndStable || !showControls) return;
+        const baseUrl = currentModelConfig?.baseUrl?.trim();
+        const apiKey = currentModelConfig?.key?.trim();
+        if (!baseUrl || !apiKey) return;
+        void fetchLivePricingCatalog(baseUrl, apiKey, { capability: 'image' }).catch(() => undefined);
+    }, [isSelectedAndStable, showControls, currentModelConfig?.baseUrl, currentModelConfig?.key]);
+
+    const handleRefreshLivePrice = useCallback(async () => {
+        const baseUrl = currentModelConfig?.baseUrl?.trim();
+        const apiKey = currentModelConfig?.key?.trim();
+        if (!baseUrl || !apiKey || isRefreshingPrice) return;
+        setIsRefreshingPrice(true);
+        try {
+            await fetchLivePricingCatalog(baseUrl, apiKey, { capability: 'image', forceRefresh: true });
+        } catch {
+            // Keep static fallback price silently
+        } finally {
+            setIsRefreshingPrice(false);
+        }
+    }, [currentModelConfig?.baseUrl, currentModelConfig?.key, isRefreshingPrice]);
+
     const imagePriceEstimate = useMemo(
-        () => getPublishedImagePriceEstimate(currentModel, data.count || 1),
-        [currentModel, data.count]
+        () => {
+            const targetModelId = String(currentModelConfig?.modelId || MODEL_REGISTRY[currentModel]?.id || '').trim();
+            const liveItem = getCachedLiveModelPricing(
+                currentModelConfig?.baseUrl || '',
+                currentModelConfig?.key || '',
+                targetModelId,
+            );
+            const liveEstimate = computeLivePriceEstimate(liveItem, {
+                resolution: data.resolution || supportedResolutions[0] || '1k',
+                quality: data.quality,
+                count: data.count || 1,
+                group: getCachedLiveCatalogGroup(
+                    currentModelConfig?.baseUrl || '',
+                    currentModelConfig?.key || '',
+                    targetModelId,
+                ),
+            });
+            if (liveEstimate) return liveEstimate;
+            return getPublishedImagePriceEstimate(currentModel, data.count || 1);
+        },
+        [
+            currentModel,
+            currentModelConfig?.baseUrl,
+            currentModelConfig?.key,
+            currentModelConfig?.modelId,
+            livePricingVersion,
+            data.resolution,
+            data.quality,
+            data.count,
+            supportedResolutions,
+        ]
     );
 
     const {
@@ -292,6 +365,15 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
                               </div>
 
                               <div className="flex items-center gap-1.5 shrink-0" data-interactive="true">
+                                  <span
+                                      title={`当前输入字数：${promptDraft.length} 字`}
+                                      className={`h-11 px-2 flex items-center text-[13px] font-medium tabular-nums select-none whitespace-nowrap shrink-0 ${
+                                          isDark ? 'text-zinc-500' : 'text-gray-400'
+                                      }`}
+                                  >
+                                      {promptDraft.length} 字
+                                  </span>
+                                  <div className={`w-px h-4 shrink-0 ${dividerColor}`} />
                                   <BatchCountPopover
                                       count={data.count || 1}
                                       onChange={(val) => applyImmediateNodeUpdates({ count: val })}
@@ -321,17 +403,26 @@ export const TextToImageNode: React.FC<TextToImageNodeProps> = ({
                                       </button>
                                   )}
                                   {imagePriceEstimate && (
-                                      <div
+                                      <button
+                                          type="button"
+                                          onClick={() => void handleRefreshLivePrice()}
                                           title={imagePriceEstimate.tooltip}
                                           data-interactive="true"
-                                          className={`h-11 px-3 rounded-full border flex items-center gap-1 text-[13px] font-semibold tabular-nums select-none shrink-0 ${
+                                          className={`h-11 px-3 rounded-full border flex items-center gap-1.5 text-[13px] font-semibold tabular-nums select-none shrink-0 transition-colors ${
                                               isDark
-                                                  ? 'bg-white/[0.04] border-white/[0.08] text-zinc-200'
-                                                  : 'bg-lime-50/90 border-lime-200/90 text-zinc-800'
+                                                  ? 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-zinc-200'
+                                                  : 'bg-lime-50/90 hover:bg-lime-100 border-lime-200/90 text-zinc-800'
                                           }`}
                                       >
+                                          {isRefreshingPrice ? (
+                                              <Icons.Loader2 size={12} className="animate-spin opacity-75" />
+                                          ) : (
+                                              'isLive' in imagePriceEstimate && imagePriceEstimate.isLive && (
+                                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                                              )
+                                          )}
                                           <span className={isDark ? 'text-lime-400' : 'text-lime-700'}>{imagePriceEstimate.displayText}</span>
-                                      </div>
+                                      </button>
                                   )}
                                   <button 
                                       onClick={(e) => { 

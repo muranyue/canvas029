@@ -30,13 +30,16 @@
 
 ---
 
-## 3. 可用工具（共 17 个）
+## 3. 可用工具（共 20 个）
 
 | 工具名 | 分类 | 说明 |
 | --- | --- | --- |
 | `canvas_bridge_status` | 连接与模型 | 检查当前是否已连接到浏览器画布标签页 |
 | `canvas_get_state` | 连接与模型 | 获取当前所在页面与已打开的项目信息 |
 | `canvas_list_models` | 连接与模型 | 查看可用图像/视频模型及支持的比例、分辨率与时长 |
+| `canvas_estimate_price` | 连接与模型 | 按参数查实时价格（优先走上游 `/v1/pricing`，自动匹配当前线路） |
+| `canvas_list_live_pricing` | 连接与模型 | 拉取上游 `/v1/pricing` 全部在线模型实时价格与档位 |
+| `canvas_get_balance` | 连接与模型 | 查询当前账号的人民币钱包余额（`/v1/balance`） |
 | `canvas_list_projects` | 项目管理 | 列出已有项目 |
 | `canvas_create_project` | 项目管理 | 新建项目并可选立即打开 |
 | `canvas_open_project` | 项目管理 | 打开指定项目 |

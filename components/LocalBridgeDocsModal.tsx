@@ -30,6 +30,9 @@ const MCP_TOOL_GROUPS = [
             { name: 'canvas_bridge_status', desc: '检查当前是否已连接到浏览器画布标签页' },
             { name: 'canvas_get_state', desc: '获取当前所在页面与已打开的项目信息' },
             { name: 'canvas_list_models', desc: '查看可用图像/视频模型及支持的比例、分辨率与时长' },
+            { name: 'canvas_estimate_price', desc: '按参数查实时价格（优先走上游 /v1/pricing，自动匹配当前线路）' },
+            { name: 'canvas_list_live_pricing', desc: '拉取上游 /v1/pricing 全部在线模型实时价格与档位' },
+            { name: 'canvas_get_balance', desc: '查询当前账号的人民币钱包余额（/v1/balance）' },
         ],
     },
     {
@@ -187,7 +190,7 @@ export const LocalBridgeDocsModal: React.FC<LocalBridgeDocsModalProps> = ({ isOp
                 mcpConfigJson,
                 '```',
                 '',
-                '## 3. 可用工具（共 17 个）',
+                '## 3. 可用工具（共 20 个）',
                 '',
                 '| 工具名 | 分类 | 说明 |',
                 '| --- | --- | --- |',
@@ -226,6 +229,9 @@ export const LocalBridgeDocsModal: React.FC<LocalBridgeDocsModalProps> = ({ isOp
                 'npm run cli -- state',
                 'npm run cli -- models --category IMAGE',
                 'npm run cli -- models --category VIDEO',
+                'npm run cli -- price --model HappyWan --resolution 720p --duration 8s',
+                'npm run cli -- price --list --capability video',
+                'npm run cli -- balance',
                 '```',
                 '',
                 '## 3. 项目管理',
@@ -306,6 +312,8 @@ export const LocalBridgeDocsModal: React.FC<LocalBridgeDocsModalProps> = ({ isOp
                 'npm run cli -- status',
                 'npm run cli -- state',
                 'npm run cli -- models --category IMAGE',
+                'npm run cli -- price --model HappyWan --resolution 720p --duration 8s',
+                'npm run cli -- balance',
                 'npm run cli -- projects list',
                 'npm run cli -- projects create "新画布项目"',
                 'npm run cli -- projects open <projectId>',
@@ -365,11 +373,14 @@ export const LocalBridgeDocsModal: React.FC<LocalBridgeDocsModalProps> = ({ isOp
     const currentTabConnected = connectedClients.some((c) => c.clientId === selfClientId);
 
     const cliCheckCmd = [
-        '# 检查连接状态与可用模型',
+        '# 检查连接状态、可用模型、实时查价与账户余额',
         'npm run cli -- status',
         'npm run cli -- state',
         'npm run cli -- models --category IMAGE',
         'npm run cli -- models --category VIDEO',
+        'npm run cli -- price --model HappyWan --resolution 720p --duration 8s',
+        'npm run cli -- price --list --capability video',
+        'npm run cli -- balance',
     ].join('\n');
 
     const cliProjectCmd = [
@@ -622,7 +633,7 @@ export const LocalBridgeDocsModal: React.FC<LocalBridgeDocsModalProps> = ({ isOp
                             <div className="space-y-3">
                                 <div className="flex items-center justify-between">
                                     <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
-                                        可用工具（17 个）
+                                        可用工具（20 个）
                                     </h3>
                                     <span className="text-[11px] text-zinc-500">
                                         支持传本地素材并保存生成结果

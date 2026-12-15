@@ -1,6 +1,8 @@
 
-import { ModelConfig, ModelDef } from "../types";
+import type { PendingGenerationTask } from "../../../types";
+import { ModelConfig, ModelDef, type OnTaskCreatedCallback, type PollTaskOptions } from "../types";
 import { fetchThirdParty, constructUrl } from "../network";
+import { isAbortError, sleepWithAbort, throwIfAborted } from "../taskUtils";
 
 const IMGBB_UPLOAD_URL = 'https://api.imgbb.com/1/upload';
 const IMGBB_API_KEY = '3fcc8e95dc5395ae49bfedcb59302ca1';
@@ -9,6 +11,52 @@ const IMGBB_EXPIRATION_SECONDS = 3600;
 // Helper to clean prompt tags (generic fallback)
 const cleanPrompt = (prompt: string): string => {
     return prompt.replace(/@(?:Image|Video|图片|视频)(?:\s+)?(\d+)/gi, 'Image $1');
+};
+
+const extractGenericVideoUrl = (check: any): string | null => {
+     if (check.url) return check.url;
+     if (check.output?.url) return check.output.url;
+     if (check.result?.url) return check.result.url;
+     if (check.data?.url) return check.data.url;
+     if (check.data?.video?.url) return check.data.video.url;
+     if (check.video?.url) return check.video.url;
+     if (Array.isArray(check.data) && check.data[0]?.url) return check.data[0].url;
+     return null;
+};
+
+export const pollGenericVideoTask = async (
+    config: ModelConfig,
+    task: PendingGenerationTask,
+    options?: PollTaskOptions
+): Promise<string> => {
+     const signal = options?.signal;
+     const queryUrl = task.queryUrl;
+     const pollUrl = queryUrl.includes(task.taskId) || (config.queryEndpoint && config.queryEndpoint.includes('{id}'))
+        ? queryUrl
+        : `${queryUrl}${queryUrl.includes('?') ? '&' : '?'}task_id=${encodeURIComponent(task.taskId)}`;
+
+     let attempts = 0;
+     while (attempts < 120) {
+        throwIfAborted(signal);
+        await sleepWithAbort(attempts === 0 && options?.immediateFirstPoll ? 400 : 5000, signal);
+        try {
+            const check = await fetchThirdParty(pollUrl, 'GET', null, config, { timeout: 10000 });
+            throwIfAborted(signal);
+            const status = (check.status || check.task_status || check.state || '').toString().toUpperCase();
+            
+            if (['SUCCESS', 'SUCCEEDED', 'COMPLETED', 'OK'].includes(status)) {
+                 const found = extractGenericVideoUrl(check);
+                 if (found) return found;
+            } else if (['FAIL', 'FAILED', 'FAILURE', 'ERROR'].includes(status)) {
+                 throw new Error(`Video Gen failed: ${check.fail_reason || check.error || 'Unknown error'}`);
+            }
+        } catch (e: any) {
+            if (isAbortError(e)) throw e;
+            if (attempts > 10 && e.isNonRetryable) throw e;
+        }
+        attempts++;
+     }
+     throw new Error("Video generation timed out");
 };
 
 export const generateGenericVideo = async (
@@ -20,9 +68,11 @@ export const generateGenericVideo = async (
     resolution: string,
     duration: string,
     inputImages: string[],
-    isStartEndMode: boolean
+    isStartEndMode: boolean,
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal }
 ): Promise<string> => {
-     const targetUrl = constructUrl(config.baseUrl, config.endpoint);
+     const baseUrl = config.baseUrl || '';
+     const targetUrl = constructUrl(baseUrl, config.endpoint);
      const processedPrompt = cleanPrompt(prompt);
 
      const payload: any = {
@@ -69,34 +119,27 @@ export const generateGenericVideo = async (
      if (!taskId) throw new Error("No Task ID returned");
      
      const qUrl = config.queryEndpoint 
-        ? constructUrl(config.baseUrl, config.queryEndpoint)
+        ? constructUrl(baseUrl, config.queryEndpoint)
         : `${targetUrl}/${taskId}`;
+     const finalQueryUrl = qUrl.includes(String(taskId)) || (config.queryEndpoint && config.queryEndpoint.includes('{id}'))
+        ? qUrl.replace('{id}', encodeURIComponent(String(taskId))).replace('{task_id}', encodeURIComponent(String(taskId)))
+        : `${qUrl}?task_id=${encodeURIComponent(String(taskId))}`;
 
-     let attempts = 0;
-     while (attempts < 120) {
-        await new Promise(r => setTimeout(r, 5000));
-        try {
-            const check = await fetchThirdParty(qUrl.includes(taskId) || (config.queryEndpoint && config.queryEndpoint.includes('{id}')) ? qUrl : `${qUrl}?task_id=${taskId}`, 'GET', null, config, { timeout: 10000 });
-            const status = (check.status || check.task_status || check.state || '').toString().toUpperCase();
-            
-            if (['SUCCESS', 'SUCCEEDED', 'COMPLETED', 'OK'].includes(status)) {
-                 if (check.url) return check.url;
-                 if (check.output?.url) return check.output.url;
-                 if (check.result?.url) return check.result.url;
-                 if (check.data?.url) return check.data.url;
-                 if (check.data?.video?.url) return check.data.video.url;
-                 if (check.video?.url) return check.video.url;
-                 if (Array.isArray(check.data) && check.data[0]?.url) return check.data[0].url;
-                 if (check.data?.video?.url) return check.data.video.url;
-            } else if (['FAIL', 'FAILED', 'FAILURE', 'ERROR'].includes(status)) {
-                 throw new Error(`Video Gen failed: ${check.fail_reason || check.error || 'Unknown error'}`);
-            }
-        } catch (e: any) {
-            if (attempts > 10 && e.isNonRetryable) throw e;
-        }
-        attempts++;
-     }
-     throw new Error("Video generation timed out");
+     const pendingTask: PendingGenerationTask = {
+        taskId: String(taskId),
+        provider: 'generic_video',
+        kind: 'VIDEO',
+        modelName,
+        modelId: config.modelId,
+        label: modelName,
+        baseUrl,
+        queryUrl: finalQueryUrl,
+        createdAt: Date.now(),
+        maxDurationMs: 120 * 5000,
+     };
+     options?.onTaskCreated?.(pendingTask);
+
+     return await pollGenericVideoTask(config, pendingTask, { signal: options?.signal });
 };
 
 const inferImageExtension = (source: string, mimeType: string = ''): string => {
@@ -383,6 +426,54 @@ const buildVeoQueryUrl = (config: ModelConfig, targetUrl: string, taskId: string
     return `${queryBase.replace(/\/$/, '')}/${taskId}`;
 };
 
+export const pollVeo3Task = async (
+    config: ModelConfig,
+    task: PendingGenerationTask,
+    options?: PollTaskOptions
+): Promise<string> => {
+    const signal = options?.signal;
+    const queryUrl = task.queryUrl;
+    let attempts = 0;
+    while (attempts < 120) {
+        throwIfAborted(signal);
+        await sleepWithAbort(attempts === 0 && options?.immediateFirstPoll ? 400 : 5000, signal);
+
+        let check: any;
+        try {
+            check = await fetchThirdParty(queryUrl, 'GET', null, config, {
+                timeout: 10000,
+                extraHeaders: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                }
+            });
+        } catch (e: any) {
+            if (isAbortError(e)) throw e;
+            if (e?.status === 404) {
+                attempts++;
+                continue;
+            }
+            if (attempts > 20 || e.isNonRetryable) throw e;
+            attempts++;
+            continue;
+        }
+
+        throwIfAborted(signal);
+        const status = extractVeoStatus(check);
+        if (['completed', 'success', 'succeeded', 'ok', 'finish', 'finished', 'media_generation_status_successful'].includes(status)) {
+            const videoUrl = extractVeoVideoUrl(check);
+            if (videoUrl) return videoUrl;
+            throw new Error(`Veo3 completed but no video url found: ${JSON.stringify(check)}`);
+        }
+        if (['failed', 'failure', 'error', 'cancelled', 'canceled', 'media_generation_status_failed'].includes(status)) {
+            throw new Error(`Veo3 failed: ${extractVeoError(check)}`);
+        }
+
+        attempts++;
+    }
+    throw new Error("Veo3 generation timed out");
+};
+
 export const generateVeo3Video = async (
     config: ModelConfig,
     prompt: string,
@@ -391,9 +482,11 @@ export const generateVeo3Video = async (
     inputImages: string[],
     watermark: boolean = false,
     isStartEndMode: boolean = false,
-    allowLastFrame: boolean = true
+    allowLastFrame: boolean = true,
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal; modelName?: string }
 ): Promise<string> => {
-    const targetUrl = constructUrl(config.baseUrl, config.endpoint || '/v1/video/create');
+    const baseUrl = config.baseUrl || '';
+    const targetUrl = constructUrl(baseUrl, config.endpoint || '/v1/video/create');
     const processedPrompt = cleanPrompt(prompt).trim();
     if (!processedPrompt) {
         throw new Error('Prompt is required.');
@@ -443,42 +536,62 @@ export const generateVeo3Video = async (
     }
 
     const queryUrl = buildVeoQueryUrl(config, targetUrl, taskId);
-    let attempts = 0;
-    while (attempts < 120) {
-        await new Promise(r => setTimeout(r, 5000));
+    const pendingTask: PendingGenerationTask = {
+        taskId: String(taskId),
+        provider: 'veo3',
+        kind: 'VIDEO',
+        modelName: options?.modelName || 'Veo 3.1 Fast',
+        modelId: config.modelId,
+        label: options?.modelName || 'Veo 3',
+        baseUrl,
+        queryUrl,
+        createdAt: Date.now(),
+        maxDurationMs: 120 * 5000,
+    };
+    options?.onTaskCreated?.(pendingTask);
 
-        let check: any;
+    return await pollVeo3Task(config, pendingTask, { signal: options?.signal });
+};
+
+export const pollGrokVideoTask = async (
+    config: ModelConfig,
+    task: PendingGenerationTask,
+    options?: PollTaskOptions
+): Promise<string> => {
+     const signal = options?.signal;
+     const qUrl = task.queryUrl;
+     let attempts = 0;
+     while (attempts < 120) {
+        throwIfAborted(signal);
+        await sleepWithAbort(attempts === 0 && options?.immediateFirstPoll ? 400 : 5000, signal);
         try {
-            check = await fetchThirdParty(queryUrl, 'GET', null, config, {
-                timeout: 10000,
-                extraHeaders: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                }
-            });
-        } catch (e: any) {
-            if (e?.status === 404) {
-                attempts++;
-                continue;
+            const check = await fetchThirdParty(qUrl, 'GET', null, config, { timeout: 10000 });
+            throwIfAborted(signal);
+            const status = (check.status || check.data?.status || '').toString().toLowerCase();
+
+            if (['success', 'succeeded', 'completed', 'complete', 'ok'].includes(status)) {
+                 if (check.video_url) return check.video_url;
+                 if (check.data?.video_url) return check.data.video_url;
+                 if (check.url) return check.url;
+                 if (check.data?.url) return check.data.url;
+                 throw new Error(`Grok completed but no video url found: ${JSON.stringify(check)}`);
+            } else if (['failed', 'failure', 'error'].includes(status)) {
+                 const errorMessage =
+                    check.error?.message ||
+                    check.data?.error?.message ||
+                    check.fail_reason ||
+                    check.data?.fail_reason ||
+                    check.error ||
+                    'Unknown error';
+                 throw new Error(`Grok failed: ${errorMessage}`);
             }
-            if (attempts > 20 || e.isNonRetryable) throw e;
-            attempts++;
-            continue;
+        } catch (e: any) {
+            if (isAbortError(e)) throw e;
+            if (attempts > 20 && e.isNonRetryable) throw e;
         }
-
-        const status = extractVeoStatus(check);
-        if (['completed', 'success', 'succeeded', 'ok', 'finish', 'finished', 'media_generation_status_successful'].includes(status)) {
-            const videoUrl = extractVeoVideoUrl(check);
-            if (videoUrl) return videoUrl;
-            throw new Error(`Veo3 completed but no video url found: ${JSON.stringify(check)}`);
-        }
-        if (['failed', 'failure', 'error', 'cancelled', 'canceled', 'media_generation_status_failed'].includes(status)) {
-            throw new Error(`Veo3 failed: ${extractVeoError(check)}`);
-        }
-
         attempts++;
-    }
-    throw new Error("Veo3 generation timed out");
+     }
+     throw new Error("Grok generation timed out");
 };
 
 export const generateGrokVideo = async (
@@ -487,7 +600,8 @@ export const generateGrokVideo = async (
     aspectRatio: string,
     grokSize: string,
     duration: string,
-    inputImages: string[]
+    inputImages: string[],
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal; modelName?: string }
 ): Promise<string> => {
      const effectiveBaseUrl = (!config.baseUrl || /localhost:3000/i.test(config.baseUrl) || /api\.openai\.com/i.test(config.baseUrl))
         ? 'https://www.geeknow.top'
@@ -568,33 +682,19 @@ export const generateGrokVideo = async (
         .replace('{id}', encodeURIComponent(taskId));
      const qUrl = constructUrl(effectiveConfig.baseUrl, queryEndpoint);
 
-     let attempts = 0;
-     while (attempts < 120) {
-        await new Promise(r => setTimeout(r, 5000));
-        try {
-            const check = await fetchThirdParty(qUrl, 'GET', null, effectiveConfig, { timeout: 10000 });
-            const status = (check.status || check.data?.status || '').toString().toLowerCase();
+     const pendingTask: PendingGenerationTask = {
+        taskId: String(taskId),
+        provider: 'grok',
+        kind: 'VIDEO',
+        modelName: options?.modelName || 'Grok video 3',
+        modelId,
+        label: 'Grok video 3',
+        baseUrl: effectiveBaseUrl,
+        queryUrl: qUrl,
+        createdAt: Date.now(),
+        maxDurationMs: 120 * 5000,
+     };
+     options?.onTaskCreated?.(pendingTask);
 
-            if (['success', 'succeeded', 'completed', 'complete', 'ok'].includes(status)) {
-                 if (check.video_url) return check.video_url;
-                 if (check.data?.video_url) return check.data.video_url;
-                 if (check.url) return check.url;
-                 if (check.data?.url) return check.data.url;
-                 throw new Error(`Grok completed but no video url found: ${JSON.stringify(check)}`);
-            } else if (['failed', 'failure', 'error'].includes(status)) {
-                 const errorMessage =
-                    check.error?.message ||
-                    check.data?.error?.message ||
-                    check.fail_reason ||
-                    check.data?.fail_reason ||
-                    check.error ||
-                    'Unknown error';
-                 throw new Error(`Grok failed: ${errorMessage}`);
-            }
-        } catch (e: any) {
-            if (attempts > 20 && e.isNonRetryable) throw e;
-        }
-        attempts++;
-     }
-     throw new Error("Grok generation timed out");
+     return await pollGrokVideoTask(effectiveConfig, pendingTask, { signal: options?.signal });
 };

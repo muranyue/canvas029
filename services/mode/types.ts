@@ -56,6 +56,15 @@ export interface VideoConstraints {
     disabledDurations: string[];
 }
 
+import type { PendingGenerationTask } from '../../types';
+
+export interface PollTaskOptions {
+    immediateFirstPoll?: boolean;
+    signal?: AbortSignal;
+}
+
+export type OnTaskCreatedCallback = (task: PendingGenerationTask) => void;
+
 export interface IModelHandler<R> {
     rules: R;
     generate: (config: ModelConfig, prompt: string, params: any) => Promise<string | string[]>;

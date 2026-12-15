@@ -10,6 +10,7 @@ import {
     SD25_ROUTES,
     SD25_PRIMARY_MODEL_ID,
     SD25_MF_MODEL_ID,
+    SD25_TR_MODEL_ID,
     SD25_AZ_MODEL_ID,
     SD25_FALLBACK_MODEL_ID,
     checkSD20RoutesStatus,
@@ -20,9 +21,20 @@ import {
 import {
     HAPPYWAN_ROUTES,
     HAPPYWAN_PRIMARY_MODEL_ID,
+    HAPPYWAN_PER_SECOND_MODEL_ID,
+    HAPPYWAN_PER_SECOND_MAX_DURATION_SEC,
     HAPPYWAN_MO_MODEL_ID,
     checkHappyWanRoutesStatus,
 } from '../../services/mode/video/happywan';
+import {
+    fetchLiveBalance,
+    fetchLivePricingCatalog,
+    fetchLiveSingleModelPricing,
+    formatLivePricingSummary,
+    type LiveBalanceResponse,
+    type LiveModelPricingItem,
+} from '../../services/mode/livePricing';
+import { formatYuan } from '../../services/mode/video/pricing';
 
 interface SettingsModalProps {
     isOpen: boolean;
@@ -88,6 +100,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
     const [sd25RouteStatus, setSd25RouteStatus] = useState<Record<string, SD25RouteProbeResult>>({});
     const [isCheckingSd25Routes, setIsCheckingSd25Routes] = useState(false);
     const sd25ProbeSeqRef = useRef(0);
+    const [livePricingMap, setLivePricingMap] = useState<Record<string, LiveModelPricingItem>>({});
+    const [livePricingGroup, setLivePricingGroup] = useState<string | null>(null);
+    const [liveBalance, setLiveBalance] = useState<LiveBalanceResponse | null>(null);
+    const [livePricingError, setLivePricingError] = useState<string | null>(null);
+    const [isCheckingLivePricing, setIsCheckingLivePricing] = useState(false);
+    const liveQuerySeqRef = useRef(0);
     const configsRef = useRef<Record<string, ModelConfig>>({});
     configsRef.current = configs;
 
@@ -152,18 +170,98 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
         setSd25RouteStatus(checkingMap);
 
         try {
-            const results =
+            const [results, catalogRes, balanceRes] = await Promise.allSettled([
                 modelKey === 'SD 2.0'
-                    ? await checkSD20RoutesStatus(targetBaseUrl, targetKey)
+                    ? checkSD20RoutesStatus(targetBaseUrl, targetKey)
                     : modelKey === 'HappyWan'
-                        ? await checkHappyWanRoutesStatus(targetBaseUrl, targetKey)
-                        : await checkSD25RoutesStatus(targetBaseUrl, targetKey);
+                        ? checkHappyWanRoutesStatus(targetBaseUrl, targetKey)
+                        : checkSD25RoutesStatus(targetBaseUrl, targetKey),
+                targetBaseUrl && targetKey
+                    ? fetchLivePricingCatalog(targetBaseUrl, targetKey, { capability: 'video', forceRefresh: true })
+                    : Promise.resolve(null),
+                targetBaseUrl && targetKey
+                    ? fetchLiveBalance(targetBaseUrl, targetKey)
+                    : Promise.resolve(null),
+            ]);
             if (sd25ProbeSeqRef.current === seq) {
-                setSd25RouteStatus(results);
+                if (results.status === 'fulfilled') {
+                    setSd25RouteStatus(results.value);
+                }
+                if (catalogRes.status === 'fulfilled' && catalogRes.value) {
+                    const nextMap: Record<string, LiveModelPricingItem> = {};
+                    catalogRes.value.data.forEach((item) => {
+                        if (item?.model) nextMap[item.model] = item;
+                    });
+                    setLivePricingMap((prev) => ({ ...prev, ...nextMap }));
+                    setLivePricingGroup(catalogRes.value.group || null);
+                    setLivePricingError(null);
+                }
+                if (balanceRes.status === 'fulfilled' && balanceRes.value) {
+                    setLiveBalance(balanceRes.value);
+                }
             }
         } finally {
             if (sd25ProbeSeqRef.current === seq) {
                 setIsCheckingSd25Routes(false);
+            }
+        }
+    }, []);
+
+    const handleQueryLivePricing = useCallback(async (
+        modelKey: string,
+        overrideBaseUrl?: string,
+        overrideKey?: string,
+        overrideModelId?: string,
+    ) => {
+        const modelConfig = configsRef.current[modelKey] || getModelConfig(modelKey);
+        const def = MODEL_REGISTRY[modelKey];
+        const targetBaseUrl = String(overrideBaseUrl ?? modelConfig.baseUrl ?? '').trim();
+        const targetKey = String(overrideKey ?? modelConfig.key ?? '').trim();
+        const targetModelId = String(overrideModelId ?? modelConfig.modelId ?? def?.id ?? '').trim();
+        if (!targetBaseUrl || !targetKey) {
+            setLivePricingError('请先填写 Base URL 和 API Key。');
+            return;
+        }
+        if (!targetModelId) {
+            setLivePricingError('请先填写 Model ID。');
+            return;
+        }
+
+        const seq = ++liveQuerySeqRef.current;
+        setIsCheckingLivePricing(true);
+        setLivePricingError(null);
+
+        try {
+            const [singleRes, balanceRes] = await Promise.allSettled([
+                fetchLiveSingleModelPricing(targetBaseUrl, targetKey, targetModelId, {
+                    capability: def?.category === 'IMAGE' ? 'image' : def?.category === 'VIDEO' ? 'video' : undefined,
+                    forceRefresh: true,
+                }),
+                fetchLiveBalance(targetBaseUrl, targetKey),
+            ]);
+
+            if (liveQuerySeqRef.current !== seq) return;
+
+            if (balanceRes.status === 'fulfilled' && balanceRes.value) {
+                setLiveBalance(balanceRes.value);
+            }
+
+            if (singleRes.status === 'fulfilled') {
+                if (singleRes.value.item) {
+                    const item = singleRes.value.item;
+                    setLivePricingMap((prev) => ({ ...prev, [item.model]: item }));
+                    if (singleRes.value.group) setLivePricingGroup(singleRes.value.group);
+                    setLivePricingError(null);
+                } else {
+                    setLivePricingError(`上游 /v1/pricing 未找到模型「${targetModelId}」（可能未上架或当前 Key 无权访问）。`);
+                }
+            } else {
+                const msg = singleRes.reason instanceof Error ? singleRes.reason.message : String(singleRes.reason || '');
+                setLivePricingError(`当前线路暂不支持 /v1/pricing 查价：${msg}`);
+            }
+        } finally {
+            if (liveQuerySeqRef.current === seq) {
+                setIsCheckingLivePricing(false);
             }
         }
     }, []);
@@ -178,6 +276,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
             setConfigs(newConfigs);
         }
     }, [isOpen, registryTick]);
+
+    // Reset live error/balance notice when switching edited model
+    useEffect(() => {
+        setLivePricingError(null);
+        setLiveBalance(null);
+    }, [editingModelKey, isOpen]);
 
     // Auto-check routes when opening multi-route model settings with a configured key
     useEffect(() => {
@@ -418,9 +522,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                         <div className={`p-4 rounded-xl border space-y-3 ${isDark ? 'bg-black/25 border-zinc-800' : 'bg-gray-50/90 border-gray-200'}`}>
                             <div className="flex items-center justify-between gap-2">
                                 <div>
-                                    <div className={`text-xs font-bold ${textMain}`}>线路切换与状态检测</div>
+                                    <div className={`text-xs font-bold ${textMain}`}>线路切换、状态与实时查价</div>
                                     <p className={`text-[11px] mt-0.5 ${textSub}`}>
-                                        同一模型内自由切换可用线路，检测请求仅查询 `/v1/models` 不消耗额度
+                                        同一模型内自由切换可用线路，检测仅只读查询 `/v1/models`、`/v1/pricing` 与 `/v1/balance` 不消耗额度
                                     </p>
                                 </div>
                                 <button
@@ -488,13 +592,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                                         <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
                                                             route.id === 'primary'
                                                                 ? (isDark ? 'bg-lime-500/15 text-lime-400 border-lime-500/30' : 'bg-lime-100 text-lime-700 border-lime-200')
-                                                                : route.id === 'mo'
-                                                                    ? (isDark ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : 'bg-emerald-50 text-emerald-700 border-emerald-200')
-                                                                    : route.id === 'mf'
-                                                                        ? (isDark ? 'bg-purple-500/15 text-purple-400 border-purple-500/30' : 'bg-purple-50 text-purple-700 border-purple-200')
-                                                                        : route.id === 'official' || route.id === 'hy'
-                                                                            ? (isDark ? 'bg-sky-500/15 text-sky-400 border-sky-500/30' : 'bg-sky-50 text-sky-700 border-sky-200')
-                                                                            : (isDark ? 'bg-zinc-800 text-zinc-300 border-zinc-700' : 'bg-gray-100 text-gray-600 border-gray-200')
+                                                                : route.id === 'per_second'
+                                                                    ? (isDark ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' : 'bg-amber-50 text-amber-700 border-amber-200')
+                                                                    : route.id === 'mo'
+                                                                        ? (isDark ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : 'bg-emerald-50 text-emerald-700 border-emerald-200')
+                                                                        : route.id === 'mf'
+                                                                            ? (isDark ? 'bg-purple-500/15 text-purple-400 border-purple-500/30' : 'bg-purple-50 text-purple-700 border-purple-200')
+                                                                            : route.id === 'tr'
+                                                                                ? (isDark ? 'bg-teal-500/15 text-teal-400 border-teal-500/30' : 'bg-teal-50 text-teal-700 border-teal-200')
+                                                                                : route.id === 'official' || route.id === 'hy'
+                                                                                    ? (isDark ? 'bg-sky-500/15 text-sky-400 border-sky-500/30' : 'bg-sky-50 text-sky-700 border-sky-200')
+                                                                                    : (isDark ? 'bg-zinc-800 text-zinc-300 border-zinc-700' : 'bg-gray-100 text-gray-600 border-gray-200')
                                                         }`}>
                                                             {route.badge}
                                                         </span>
@@ -508,6 +616,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                                 </div>
                                                 <div className={`text-[11px] font-mono ${textSub} truncate`}>{route.modelId}</div>
                                                 <p className={`text-[11px] leading-relaxed ${textSub} opacity-90`}>{route.description}</p>
+                                                {livePricingMap[route.modelId] && (
+                                                    <div className={`mt-1.5 inline-flex flex-wrap items-center gap-1.5 px-2 py-1 rounded-lg border text-[10px] font-semibold ${
+                                                        isDark
+                                                            ? 'bg-lime-500/10 border-lime-500/30 text-lime-300'
+                                                            : 'bg-lime-50 border-lime-200 text-lime-800'
+                                                    }`}>
+                                                        <span>实时价: {formatLivePricingSummary(livePricingMap[route.modelId])}</span>
+                                                        <span className="opacity-75">
+                                                            [{livePricingMap[route.modelId].pricing.price_source === 'personal' ? '个人专价' : '分组价'}]
+                                                        </span>
+                                                    </div>
+                                                )}
                                             </div>
 
                                             <div className={`pt-2 border-t flex items-center gap-1.5 ${isDark ? 'border-zinc-800/80' : 'border-gray-100'}`}>
@@ -519,6 +639,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                 })}
                             </div>
 
+                            {editingModelKey === 'HappyWan' && (
+                                <div className={`pt-2 border-t ${isDark ? 'border-zinc-800' : 'border-gray-200/80'}`}>
+                                    <div className={`text-[11px] font-semibold ${textMain}`}>时长自动分流规则</div>
+                                    <div className={`text-[10px] mt-0.5 ${textSub}`}>
+                                        使用 HappyWan 时，时长 ≤ {HAPPYWAN_PER_SECOND_MAX_DURATION_SEC} 秒强制走按秒线路（{HAPPYWAN_PER_SECOND_MODEL_ID}）；超过 {HAPPYWAN_PER_SECOND_MAX_DURATION_SEC} 秒按当前选中的主线路路由。
+                                    </div>
+                                </div>
+                            )}
                             {isSD25Editing && (
                                 <div className={`pt-2 border-t flex items-center justify-between gap-3 ${isDark ? 'border-zinc-800' : 'border-gray-200/80'}`}>
                                     <div className="min-w-0">
@@ -545,6 +673,98 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                         </div>
                         );
                      })()}
+
+                     <div className={`p-4 rounded-xl border space-y-2.5 ${isDark ? 'bg-black/25 border-zinc-800' : 'bg-gray-50/90 border-gray-200'}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <div className={`text-xs font-bold ${textMain}`}>实时价格与账户余额（只读）</div>
+                                <p className={`text-[11px] mt-0.5 ${textSub}`}>
+                                    实时查询当前模型生效人民币单价（`/v1/pricing`）与钱包余额（`/v1/balance`），不扣费
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => handleQueryLivePricing(editingModelKey, config.baseUrl, config.key, config.modelId || def.id)}
+                                disabled={isCheckingLivePricing}
+                                className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold border flex items-center gap-1.5 shrink-0 transition-colors ${
+                                    isCheckingLivePricing
+                                        ? (isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-400 cursor-wait' : 'bg-gray-100 border-gray-200 text-gray-400 cursor-wait')
+                                        : (isDark ? 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-700 text-lime-400' : 'bg-white hover:bg-lime-50 border-gray-200 hover:border-lime-300 text-lime-700 shadow-sm')
+                                }`}
+                            >
+                                {isCheckingLivePricing
+                                    ? <Icons.Loader2 size={12} className="animate-spin" />
+                                    : <Icons.RefreshCw size={12} />}
+                                <span>{isCheckingLivePricing ? '查询中...' : '查询实时价格与余额'}</span>
+                            </button>
+                        </div>
+
+                        {(() => {
+                            const activeId = String(config.modelId || def.id || '').trim();
+                            const liveItem = livePricingMap[activeId];
+                            return (
+                                <div className="space-y-2 text-xs">
+                                    {(liveBalance || livePricingGroup) && (
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            {liveBalance && (
+                                                <span className={`px-2.5 py-1 rounded-lg border font-semibold tabular-nums ${
+                                                    isDark ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                                }`}>
+                                                    账户余额：¥{formatYuan(liveBalance.balance)} {liveBalance.currency}
+                                                </span>
+                                            )}
+                                            {livePricingGroup && (
+                                                <span className={`px-2.5 py-1 rounded-lg border text-[11px] ${
+                                                    isDark ? 'bg-zinc-900 border-zinc-700 text-zinc-300' : 'bg-white border-gray-200 text-gray-700'
+                                                }`}>
+                                                    计费分组：{livePricingGroup}
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {liveItem && (
+                                        <div className={`p-3 rounded-lg border space-y-1 ${isDark ? 'bg-[#18181b]/80 border-zinc-800' : 'bg-white border-gray-200'}`}>
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <span className={`font-mono font-semibold ${textMain}`}>{liveItem.model}</span>
+                                                <div className="flex items-center gap-1.5 text-[10px]">
+                                                    <span className={`px-1.5 py-0.5 rounded border font-semibold ${
+                                                        liveItem.pricing.price_source === 'personal'
+                                                            ? (isDark ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-amber-50 text-amber-700 border-amber-200')
+                                                            : (isDark ? 'bg-lime-500/15 text-lime-300 border-lime-500/30' : 'bg-lime-50 text-lime-700 border-lime-200')
+                                                    }`}>
+                                                        {liveItem.pricing.price_source === 'personal' ? '个人专价' : '分组生效价'}
+                                                    </span>
+                                                    {liveItem.health?.status && (
+                                                        <span className={`px-1.5 py-0.5 rounded border ${isDark ? 'bg-zinc-800 border-zinc-700 text-zinc-300' : 'bg-gray-100 border-gray-200 text-gray-600'}`}>
+                                                            健康: {liveItem.health.status}
+                                                            {typeof liveItem.health.success_rate === 'number' ? ` (${liveItem.health.success_rate}%)` : ''}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <div className={`text-[12px] font-semibold ${isDark ? 'text-lime-400' : 'text-lime-700'}`}>
+                                                {formatLivePricingSummary(liveItem)}
+                                            </div>
+                                            {liveItem.pricing.reference_video_billing && (
+                                                <div className={`text-[10px] ${textSub}`}>
+                                                    参考视频计费规则：{liveItem.pricing.reference_video_billing}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {livePricingError && (
+                                        <div className={`text-[11px] px-3 py-2 rounded-lg border ${
+                                            isDark ? 'bg-amber-500/10 border-amber-500/30 text-amber-300' : 'bg-amber-50 border-amber-200 text-amber-700'
+                                        }`}>
+                                            {livePricingError}
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })()}
+                     </div>
 
                      <div className="space-y-1.5">
                         <label className={`text-[10px] font-bold uppercase tracking-wider ${textSub}`}>Model ID</label>
@@ -730,7 +950,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                                         ? { label: '官转线路', tone: 'sky' }
                                                         : displayedModelId.trim() === SD25_MF_MODEL_ID
                                                             ? { label: 'MF线路', tone: 'purple' }
-                                                            : { label: '主线路', tone: 'lime' })
+                                                            : displayedModelId.trim() === SD25_TR_MODEL_ID
+                                                                ? { label: 'TR线路', tone: 'emerald' }
+                                                                : { label: '主线路', tone: 'lime' })
                                                 : key === 'SD 2.0'
                                                     ? (displayedModelId.trim() === SD20_HY_MODEL_ID
                                                         ? { label: '不卡脸线路', tone: 'sky' }
@@ -738,7 +960,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, i
                                                     : key === 'HappyWan'
                                                         ? (displayedModelId.trim() === HAPPYWAN_MO_MODEL_ID
                                                             ? { label: 'MO特惠线路', tone: 'emerald' }
-                                                            : { label: '主线路', tone: 'lime' })
+                                                            : displayedModelId.trim() === HAPPYWAN_PER_SECOND_MODEL_ID
+                                                                ? { label: '按秒线路', tone: 'amber' }
+                                                                : { label: '主线路', tone: 'lime' })
                                                         : null;
 
                                             return (

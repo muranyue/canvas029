@@ -2,6 +2,14 @@ import { NodeData } from '../types';
 import { MODEL_REGISTRY, getModelConfig } from './mode/config';
 import { IMAGE_HANDLERS } from './mode/image/configurations';
 import { VIDEO_HANDLERS } from './mode/video/configurations';
+import { getPublishedImagePriceEstimate, getPublishedVideoPriceEstimate } from './mode/video/pricing';
+import {
+    computeLivePriceEstimate,
+    fetchLiveBalance,
+    fetchLivePricingCatalog,
+    fetchLiveSingleModelPricing,
+    resolveEffectivePricingModelId,
+} from './mode/livePricing';
 
 export type BridgeHandler = (params: Record<string, any>) => Promise<any> | any;
 export type BridgeHandlerMap = Record<string, BridgeHandler>;
@@ -123,6 +131,205 @@ export const buildModelsCatalog = (category?: string) => {
     return {
         count: models.length,
         models,
+    };
+};
+
+const findRelayAuthConfig = (preferredModelName?: string): { model: string; baseUrl: string; key: string } | null => {
+    const preferred = String(preferredModelName || '').trim();
+    if (preferred) {
+        const cfg = getModelConfig(preferred);
+        if (cfg.baseUrl?.trim() && cfg.key?.trim()) {
+            return { model: preferred, baseUrl: cfg.baseUrl.trim(), key: cfg.key.trim() };
+        }
+    }
+
+    const priorityNames = ['HappyWan', 'SD 2.5', 'SD 2.0', 'Seedream 5.5', 'HappyWan Prime', 'SD 2.5 Fast', 'SD 2.0 Fast'];
+    const allNames = Array.from(new Set([...priorityNames, ...Object.keys(MODEL_REGISTRY)]));
+
+    for (const name of allNames) {
+        const cfg = getModelConfig(name);
+        if (cfg.baseUrl?.trim() && cfg.key?.trim() && /maxforai\.top/i.test(cfg.baseUrl)) {
+            return { model: name, baseUrl: cfg.baseUrl.trim(), key: cfg.key.trim() };
+        }
+    }
+
+    for (const name of allNames) {
+        const cfg = getModelConfig(name);
+        if (cfg.baseUrl?.trim() && cfg.key?.trim()) {
+            return { model: name, baseUrl: cfg.baseUrl.trim(), key: cfg.key.trim() };
+        }
+    }
+
+    return null;
+};
+
+export const estimateModelPriceForBridge = async (params: Record<string, any>) => {
+    const modelName = String(params.model || params.modelName || '').trim();
+    if (!modelName) {
+        throw new Error('model is required.');
+    }
+
+    const resolution = params.resolution !== undefined ? String(params.resolution).trim() : undefined;
+    const duration = params.duration !== undefined ? String(params.duration).trim() : undefined;
+    const quality = params.quality !== undefined ? String(params.quality).trim() : undefined;
+    const count =
+        params.count !== undefined && Number.isFinite(Number(params.count))
+            ? Math.max(1, Math.floor(Number(params.count)))
+            : 1;
+    const refVideoSeconds =
+        params.refVideoSeconds !== undefined && Number.isFinite(Number(params.refVideoSeconds))
+            ? Math.max(0, Number(params.refVideoSeconds))
+            : null;
+    const hasVideoInput =
+        Boolean(params.hasVideoInput) || (typeof refVideoSeconds === 'number' && refVideoSeconds > 0);
+    const routeOverride =
+        typeof params.routeModelId === 'string' && params.routeModelId.trim()
+            ? params.routeModelId.trim()
+            : undefined;
+    const useLive = params.live !== false;
+    const forceRefresh = Boolean(params.forceRefresh);
+
+    const activeCfg = getModelConfig(modelName);
+    const sd20Cfg = getModelConfig('SD 2.0');
+    const sd25Cfg = getModelConfig('SD 2.5');
+    const happyWanCfg = getModelConfig('HappyWan');
+    const def = MODEL_REGISTRY[modelName];
+
+    const effectiveRouteModelId = resolveEffectivePricingModelId(
+        modelName,
+        {
+            modelId: routeOverride || activeCfg.modelId || def?.id || modelName,
+            fallbackEnabled: activeCfg.fallbackEnabled,
+        },
+        { duration, hasVideoInput },
+    );
+
+    let liveItem = null;
+    let liveGroup: string | null = null;
+    let liveError: string | undefined;
+
+    if (useLive) {
+        const auth =
+            activeCfg.baseUrl?.trim() && activeCfg.key?.trim()
+                ? { baseUrl: activeCfg.baseUrl.trim(), key: activeCfg.key.trim() }
+                : findRelayAuthConfig();
+        if (auth) {
+            try {
+                const liveRes = await fetchLiveSingleModelPricing(auth.baseUrl, auth.key, effectiveRouteModelId, {
+                    capability: def?.category === 'IMAGE' ? 'image' : def?.category === 'VIDEO' ? 'video' : undefined,
+                    forceRefresh,
+                });
+                liveItem = liveRes.item;
+                liveGroup = liveRes.group;
+            } catch (err) {
+                liveError = err instanceof Error ? err.message : String(err || 'Live pricing lookup failed.');
+            }
+        }
+    }
+
+    const liveEstimate = computeLivePriceEstimate(liveItem, {
+        resolution,
+        duration,
+        quality,
+        count,
+        hasVideoInput,
+        totalRefVideoSeconds: refVideoSeconds,
+        group: liveGroup,
+    });
+
+    let estimate: any = liveEstimate;
+    let source: 'live' | 'static_fallback' | 'none' = liveEstimate ? 'live' : 'none';
+
+    if (!estimate) {
+        if (def?.category === 'IMAGE') {
+            estimate = getPublishedImagePriceEstimate(modelName, count);
+        } else {
+            estimate = getPublishedVideoPriceEstimate({
+                modelName,
+                resolution,
+                duration,
+                count,
+                hasVideoInput,
+                totalRefVideoSeconds: refVideoSeconds,
+                sd20ModelId: modelName === 'SD 2.0' && routeOverride ? routeOverride : sd20Cfg.modelId,
+                sd25ModelId: modelName === 'SD 2.5' && routeOverride ? routeOverride : sd25Cfg.modelId,
+                sd25FallbackEnabled: sd25Cfg.fallbackEnabled,
+                happyWanModelId: modelName === 'HappyWan' && routeOverride ? routeOverride : happyWanCfg.modelId,
+            });
+            if (!estimate && !def) {
+                estimate = getPublishedImagePriceEstimate(modelName, count);
+            }
+        }
+        if (estimate) {
+            source = 'static_fallback';
+        }
+    }
+
+    return {
+        model: modelName,
+        category: def?.category || liveItem?.capability?.toUpperCase() || null,
+        routeModelId: effectiveRouteModelId || null,
+        source,
+        ...(liveGroup ? { group: liveGroup } : {}),
+        params: {
+            ...(resolution ? { resolution } : {}),
+            ...(duration ? { duration } : {}),
+            ...(quality ? { quality } : {}),
+            count,
+            hasVideoInput,
+            ...(refVideoSeconds !== null ? { refVideoSeconds } : {}),
+        },
+        priced: Boolean(estimate),
+        estimate,
+        ...(liveItem ? { livePricing: liveItem.pricing, health: liveItem.health } : {}),
+        ...(liveError && source !== 'live' ? { liveError } : {}),
+        ...(!estimate
+            ? { message: `No live or static reference price available for model "${modelName}" (${effectiveRouteModelId}).` }
+            : {}),
+    };
+};
+
+export const fetchLivePricingForBridge = async (params: Record<string, any>) => {
+    const auth = findRelayAuthConfig(params.modelForAuth || params.model);
+    if (!auth) {
+        throw new Error('No configured API Key found in browser settings. Configure a model API Key first.');
+    }
+
+    const capabilityRaw = typeof params.capability === 'string' ? params.capability.trim().toLowerCase() : '';
+    const capability = ['video', 'image', 'text', 'audio'].includes(capabilityRaw)
+        ? (capabilityRaw as 'video' | 'image' | 'text' | 'audio')
+        : undefined;
+    const modelFilter = typeof params.model === 'string' && params.model.trim() ? params.model.trim() : undefined;
+    const forceRefresh = Boolean(params.forceRefresh);
+
+    const catalog = await fetchLivePricingCatalog(auth.baseUrl, auth.key, {
+        capability,
+        model: modelFilter,
+        forceRefresh,
+    });
+
+    return {
+        baseUrl: auth.baseUrl,
+        authModel: auth.model,
+        group: catalog.group,
+        currency: catalog.currency,
+        count: catalog.data.length,
+        data: catalog.data,
+    };
+};
+
+export const fetchBalanceForBridge = async (params: Record<string, any>) => {
+    const auth = findRelayAuthConfig(params.model);
+    if (!auth) {
+        throw new Error('No configured API Key found in browser settings. Configure a model API Key first.');
+    }
+
+    const balance = await fetchLiveBalance(auth.baseUrl, auth.key);
+    return {
+        model: auth.model,
+        baseUrl: auth.baseUrl,
+        balance: balance.balance,
+        currency: balance.currency,
     };
 };
 

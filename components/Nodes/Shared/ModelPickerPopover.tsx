@@ -15,7 +15,7 @@ const MODEL_UI_META: Record<string, ModelUiMeta> = {
     'SD 2.0': { subtitle: '支持 MF / HY 不卡脸双线路，9图3视频3音频，最高 4K', tags: ['4-15s', '4K'] },
     'SD 2.0 Fast': { subtitle: 'HJ-seedance-2.0-fast，480p/720p，9 图 3 音频与首尾帧', tags: ['4-15s', '高性价比'] },
     'Jmeng 3.5': { subtitle: 'Doubao Seedance 1.5 Pro，支持首尾帧', tags: ['5-10s', '首尾帧'] },
-    'HappyWan': { subtitle: '支持 HJ / MO 双线路，50 图/10 视频/10 音频，MO 线路参考视频不加价', tags: ['4-45s', '多模态'] },
+    'HappyWan': { subtitle: '支持 HJ / 按秒 / MO 三线路，≤25s 强制按秒计费，50 图/10 视频/10 音频', tags: ['4-45s', '多模态'] },
     'HappyWan Prime': { subtitle: '720p 固定规格，支持 50 图/10 视频/10 音频', tags: ['4-45s', '多模态'] },
     'Wan2.6': { subtitle: '阿里万相 2.6，720p/1080p 图生视频', tags: ['5-10s', '1080p'] },
     'Wan2.5': { subtitle: '阿里万相 2.5，稳定高画质图生视频', tags: ['5-10s'] },

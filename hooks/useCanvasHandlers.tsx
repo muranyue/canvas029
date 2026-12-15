@@ -5,6 +5,37 @@ import { getCanvasMediaFileKind } from '../services/mode/video/sd2Assets';
 import { downloadWorkflowSnapshot, parseWorkflowFileContent } from '../services/workflowSerialization';
 
 const ALIGNMENT_SNAP_DISTANCE_PX = 10;
+const MIN_ZOOM = 0.2;
+const MAX_ZOOM = 2.5;
+const INTERACTIVE_OR_SCROLLABLE_SELECTOR =
+    'button, input, textarea, select, [contenteditable="true"], [data-interactive="true"], .custom-scrollbar, .node-scroll, .node-scroll-dark';
+
+interface SafariGestureEvent extends UIEvent {
+    scale?: number;
+    clientX?: number;
+    clientY?: number;
+}
+
+const isInteractiveOrScrollableTarget = (target: HTMLElement | null): boolean =>
+    !!target?.closest(INTERACTIVE_OR_SCROLLABLE_SELECTOR);
+
+const canScrollHorizontally = (startEl: HTMLElement | null, deltaX: number): boolean => {
+    if (!startEl || deltaX === 0) return false;
+    let el: HTMLElement | null = startEl;
+    while (el && el !== document.body && el !== document.documentElement) {
+        const style = window.getComputedStyle(el);
+        const overflowX = style.overflowX;
+        if ((overflowX === 'auto' || overflowX === 'scroll') && el.scrollWidth > el.clientWidth + 1) {
+            if (deltaX < 0 && el.scrollLeft > 0) return true;
+            if (deltaX > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1) return true;
+        }
+        el = el.parentElement;
+    }
+    return false;
+};
+
+const isCanvasBackdropElement = (target: EventTarget | null, container: HTMLDivElement | null): boolean =>
+    target === container || (target instanceof HTMLElement && target.dataset.canvasBackdrop === 'true');
 
 export interface AlignmentGuides {
     vertical: number[];
@@ -18,9 +49,11 @@ interface CanvasRefs {
     initialTransformRef: { current: CanvasTransform };
     initialNodePositionsRef: { current: Map<string, { x: number; y: number }> };
     connectionStartRef: { current: { nodeId: string; type: 'source' | 'target' } | null };
+    trySelectConnectionRef?: { current: ((clientX: number, clientY: number) => boolean) | null };
     lastMousePosRef: { current: Point };
     replaceImageRef: { current: HTMLInputElement | null };
     nodeToReplaceRef: { current: string | null };
+    importTargetPosRef?: { current: Point | null };
     draggingNodesRef: { current: Set<string> };
     touchStartRef: { current: { x: number; y: number; dist: number; centerX: number; centerY: number } | null };
     spacePressed: { current: boolean };
@@ -82,8 +115,8 @@ export interface UseCanvasHandlersProps {
 export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) => {
     const {
         containerRef, dragStartRef, initialTransformRef, initialNodePositionsRef,
-        connectionStartRef, lastMousePosRef,
-        replaceImageRef, nodeToReplaceRef, draggingNodesRef, touchStartRef, spacePressed,
+        connectionStartRef, trySelectConnectionRef, lastMousePosRef,
+        replaceImageRef, nodeToReplaceRef, importTargetPosRef, draggingNodesRef, touchStartRef, spacePressed,
     } = refs;
 
     const {
@@ -110,6 +143,8 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
     const dragNodeIndexRef = useRef<Map<string, number> | null>(null);
     const dragShouldReorderRef = useRef(false);
     const pendingSingleNodeGroupJoinRef = useRef<string | null>(null);
+    const safariGestureActiveRef = useRef(false);
+    const safariGestureStateRef = useRef<{ startK: number; clientX: number; clientY: number } | null>(null);
     const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuides | null>(null);
 
     useEffect(() => {
@@ -119,9 +154,14 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
         }
     }, [transform]);
 
+    const clampZoomScale = useCallback((value: number): number => {
+        const clamped = Math.min(Math.max(MIN_ZOOM, value), MAX_ZOOM);
+        return Math.round(clamped * 1000) / 1000;
+    }, []);
+
     // Snap zoom ratio to stable steps to reduce text/icon blur at problematic fractional scales.
     const snapZoomScale = useCallback((value: number): number => {
-        const clamped = Math.min(Math.max(0.2, value), 2.5);
+        const clamped = Math.min(Math.max(MIN_ZOOM, value), MAX_ZOOM);
         return Math.round(clamped * 20) / 20; // 0.05 step
     }, []);
 
@@ -470,29 +510,88 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
 
     // ========== Asset Import ==========
     const handleImportAsset = useCallback((e: any) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (event) => {
-            const img = new Image();
-            img.onload = async () => {
-                const { width, height, ratio } = calculateImportDimensions(img.width, img.height);
-                const src = event.target?.result as string;
-                const displaySrc = await createDisplayImageSrc(src);
-                const rect = containerRef.current?.getBoundingClientRect();
-                if (rect) {
-                    const center = screenToWorld(rect.width / 2, rect.height / 2);
-                    addNode(NodeType.ORIGINAL_IMAGE, center.x - width / 2, center.y - height / 2, {
-                        width, height, imageSrc: displaySrc, originalImageSrc: src, aspectRatio: `${ratio}:1`,
-                        outputArtifacts: [displaySrc], outputOriginalArtifacts: [src]
-                    });
-                }
-            };
-            img.src = event.target?.result as string;
+        const files: File[] = Array.from(e.target.files || []);
+        if (files.length === 0) return;
+
+        const targetWorldPos = importTargetPosRef?.current || null;
+        if (importTargetPosRef) {
+            importTargetPosRef.current = null;
+        }
+
+        const resolveBasePos = (): Point | null => {
+            if (targetWorldPos) return targetWorldPos;
+            const rect = containerRef.current?.getBoundingClientRect();
+            if (!rect) return null;
+            return screenToWorld(rect.width / 2, rect.height / 2);
         };
-        reader.readAsDataURL(file);
+
+        const basePos = resolveBasePos();
+        if (!basePos) {
+            e.target.value = '';
+            return;
+        }
+
+        files.forEach((file, index) => {
+            const offsetX = index * 24;
+            const offsetY = index * 24;
+            const mediaKind = getCanvasMediaFileKind(file);
+
+            if (mediaKind === 'audio') {
+                void addAudioNodeFromFile(
+                    file,
+                    basePos.x - AUDIO_NODE_WIDTH / 2 + offsetX,
+                    basePos.y - AUDIO_NODE_HEIGHT / 2 + offsetY
+                );
+                return;
+            }
+
+            if (mediaKind === 'video') {
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    const src = event.target?.result as string;
+                    const video = document.createElement('video');
+                    video.preload = 'metadata';
+                    video.onloadedmetadata = () => {
+                        const { width, height, ratio } = calculateImportDimensions(video.videoWidth, video.videoHeight);
+                        addNode(NodeType.TEXT_TO_VIDEO, basePos.x - width / 2 + offsetX, basePos.y - height / 2 + offsetY, {
+                            width,
+                            height,
+                            videoSrc: src,
+                            title: file.name,
+                            aspectRatio: `${ratio}:1`,
+                            outputArtifacts: [src],
+                        });
+                    };
+                    video.src = src;
+                };
+                reader.readAsDataURL(file);
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const img = new Image();
+                img.onload = async () => {
+                    const { width, height, ratio } = calculateImportDimensions(img.width, img.height);
+                    const src = event.target?.result as string;
+                    const displaySrc = await createDisplayImageSrc(src);
+                    addNode(NodeType.ORIGINAL_IMAGE, basePos.x - width / 2 + offsetX, basePos.y - height / 2 + offsetY, {
+                        width,
+                        height,
+                        imageSrc: displaySrc,
+                        originalImageSrc: src,
+                        aspectRatio: `${ratio}:1`,
+                        outputArtifacts: [displaySrc],
+                        outputOriginalArtifacts: [src],
+                    });
+                };
+                img.src = event.target?.result as string;
+            };
+            reader.readAsDataURL(file);
+        });
+
         e.target.value = '';
-    }, [screenToWorld, addNode, containerRef]);
+    }, [screenToWorld, addNode, addAudioNodeFromFile, containerRef, importTargetPosRef]);
 
     const handleReplaceImage = useCallback((e: any) => {
         const file = e.target.files?.[0];
@@ -597,24 +696,72 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
         scheduleTransform({ x: mouseX - worldX, y: mouseY - worldY, k: 1 });
     }, [scheduleTransform, containerRef]);
 
-    const applyWheelZoom = useCallback((e: WheelEvent) => {
-        if (!e.deltaY) return;
+    const applyZoomAtClientPoint = useCallback((nextK: number, clientX: number, clientY: number) => {
         markInteractionActivity();
         const baseTransform = transformLiveRef.current;
-        const zoomIntensity = 0.1;
-        const direction = e.deltaY > 0 ? -1 : 1;
-        const newK = snapZoomScale(baseTransform.k + direction * zoomIntensity);
+        const clampedK = clampZoomScale(nextK);
+        if (Math.abs(clampedK - baseTransform.k) < 0.0001) return;
+
         const rect = containerRef.current?.getBoundingClientRect();
         if (!rect) return;
-        const worldX = (e.clientX - rect.left - baseTransform.x) / baseTransform.k;
-        const worldY = (e.clientY - rect.top - baseTransform.y) / baseTransform.k;
-        scheduleTransform({ x: (e.clientX - rect.left) - worldX * newK, y: (e.clientY - rect.top) - worldY * newK, k: newK });
-    }, [scheduleTransform, containerRef, snapZoomScale, markInteractionActivity]);
+        const offsetX = clientX - rect.left;
+        const offsetY = clientY - rect.top;
+        const worldX = (offsetX - baseTransform.x) / baseTransform.k;
+        const worldY = (offsetY - baseTransform.y) / baseTransform.k;
+        scheduleTransform({
+            x: offsetX - worldX * clampedK,
+            y: offsetY - worldY * clampedK,
+            k: clampedK,
+        });
+    }, [clampZoomScale, containerRef, markInteractionActivity, scheduleTransform]);
+
+    const applyWheelZoom = useCallback((e: WheelEvent) => {
+        let deltaY = e.deltaY;
+        if (e.deltaMode === 1) deltaY *= 16;
+        else if (e.deltaMode === 2) deltaY *= window.innerHeight || 800;
+        if (!deltaY) return;
+
+        const baseTransform = transformLiveRef.current;
+        let nextK: number;
+        if (e.ctrlKey || e.metaKey) {
+            // Trackpad pinch gestures emit small continuous ctrl+wheel deltas; discrete wheel ticks are larger.
+            if (Math.abs(deltaY) < 50) {
+                nextK = clampZoomScale(baseTransform.k * Math.exp(-deltaY * 0.01));
+            } else {
+                nextK = snapZoomScale(baseTransform.k + (deltaY > 0 ? -0.1 : 0.1));
+            }
+        } else {
+            nextK = snapZoomScale(baseTransform.k + (deltaY > 0 ? -0.1 : 0.1));
+        }
+        applyZoomAtClientPoint(nextK, e.clientX, e.clientY);
+    }, [applyZoomAtClientPoint, clampZoomScale, snapZoomScale]);
 
     useEffect(() => {
+        const resolveGesturePoint = (e: SafariGestureEvent): Point => {
+            if (
+                typeof e.clientX === 'number' &&
+                typeof e.clientY === 'number' &&
+                Number.isFinite(e.clientX) &&
+                Number.isFinite(e.clientY) &&
+                (e.clientX !== 0 || e.clientY !== 0)
+            ) {
+                return { x: e.clientX, y: e.clientY };
+            }
+            const last = lastMousePosRef.current;
+            if (Number.isFinite(last.x) && Number.isFinite(last.y) && (last.x !== 0 || last.y !== 0)) {
+                return last;
+            }
+            const rect = containerRef.current?.getBoundingClientRect();
+            if (rect) {
+                return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            }
+            return { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+        };
+
         const onNativeWheel = (e: WheelEvent) => {
             if (e.ctrlKey || e.metaKey) {
                 e.preventDefault();
+                if (safariGestureActiveRef.current) return;
                 if (containerRef.current && e.target instanceof Node && containerRef.current.contains(e.target)) {
                     e.stopPropagation();
                     applyWheelZoom(e);
@@ -622,23 +769,84 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
                 return;
             }
 
-            if (!containerRef.current || !(e.target instanceof Node) || !containerRef.current.contains(e.target)) {
+            const target = e.target instanceof HTMLElement
+                ? e.target
+                : (e.target instanceof Node ? e.target.parentElement : null);
+            const isInCanvas = !!(containerRef.current && e.target instanceof Node && containerRef.current.contains(e.target));
+
+            if (!isInCanvas || isInteractiveOrScrollableTarget(target)) {
+                if (e.deltaX !== 0 && Math.abs(e.deltaX) >= Math.abs(e.deltaY) && !canScrollHorizontally(target, e.deltaX)) {
+                    e.preventDefault();
+                }
                 return;
             }
-            const target = e.target instanceof HTMLElement ? e.target : e.target.parentElement;
-            if (target?.closest('button, input, textarea, select, [contenteditable="true"], [data-interactive="true"], .custom-scrollbar, .node-scroll, .node-scroll-dark')) {
-                return;
-            }
-            if (!e.deltaY) return;
 
             e.preventDefault();
             e.stopPropagation();
-            applyWheelZoom(e);
+            if (e.deltaY !== 0 && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
+                applyWheelZoom(e);
+            }
+        };
+
+        const onGestureStart = (event: Event) => {
+            const e = event as SafariGestureEvent;
+            e.preventDefault();
+            safariGestureActiveRef.current = true;
+            if (containerRef.current && e.target instanceof Node && containerRef.current.contains(e.target)) {
+                const point = resolveGesturePoint(e);
+                safariGestureStateRef.current = {
+                    startK: transformLiveRef.current.k,
+                    clientX: point.x,
+                    clientY: point.y,
+                };
+            } else {
+                safariGestureStateRef.current = null;
+            }
+        };
+
+        const onGestureChange = (event: Event) => {
+            const e = event as SafariGestureEvent;
+            e.preventDefault();
+            const state = safariGestureStateRef.current;
+            if (!state || typeof e.scale !== 'number' || !Number.isFinite(e.scale) || e.scale <= 0) {
+                return;
+            }
+            const point = resolveGesturePoint(e);
+            applyZoomAtClientPoint(state.startK * e.scale, point.x, point.y);
+        };
+
+        const onGestureEnd = (event: Event) => {
+            event.preventDefault();
+            safariGestureActiveRef.current = false;
+            safariGestureStateRef.current = null;
+        };
+
+        const onWindowBlur = () => {
+            safariGestureActiveRef.current = false;
+            safariGestureStateRef.current = null;
+        };
+
+        const onNativeTouchMove = (e: TouchEvent) => {
+            if (e.touches.length >= 2) {
+                e.preventDefault();
+            }
         };
 
         window.addEventListener('wheel', onNativeWheel, { passive: false, capture: true });
-        return () => window.removeEventListener('wheel', onNativeWheel, { capture: true });
-    }, [applyWheelZoom, containerRef]);
+        window.addEventListener('gesturestart', onGestureStart, { passive: false, capture: true });
+        window.addEventListener('gesturechange', onGestureChange, { passive: false, capture: true });
+        window.addEventListener('gestureend', onGestureEnd, { passive: false, capture: true });
+        window.addEventListener('touchmove', onNativeTouchMove, { passive: false, capture: true });
+        window.addEventListener('blur', onWindowBlur);
+        return () => {
+            window.removeEventListener('wheel', onNativeWheel, { capture: true });
+            window.removeEventListener('gesturestart', onGestureStart, { capture: true });
+            window.removeEventListener('gesturechange', onGestureChange, { capture: true });
+            window.removeEventListener('gestureend', onGestureEnd, { capture: true });
+            window.removeEventListener('touchmove', onNativeTouchMove, { capture: true });
+            window.removeEventListener('blur', onWindowBlur);
+        };
+    }, [applyWheelZoom, applyZoomAtClientPoint, containerRef, lastMousePosRef]);
 
     const handleWheel = useCallback(() => {}, []);
 
@@ -661,6 +869,10 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
 
         if (e.touches.length === 1) {
             const touch = e.touches[0];
+            if (isCanvasBackdropElement(e.target, containerRef.current) && trySelectConnectionRef?.current?.(touch.clientX, touch.clientY)) {
+                e.preventDefault();
+                return;
+            }
             dragStartRef.current = { x: touch.clientX, y: touch.clientY };
             initialTransformRef.current = { ...transform };
             setDragMode('PAN');
@@ -783,7 +995,8 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
         if (selectedConnectionId) setSelectedConnectionId(null);
         if (showColorPicker) setShowColorPicker(false);
 
-        if (desktopPlatform === 'MAC' && e.button === 2 && e.target === containerRef.current) {
+        const isBackdropTarget = isCanvasBackdropElement(e.target, containerRef.current);
+        if (desktopPlatform === 'MAC' && e.button === 2 && isBackdropTarget) {
             setDragMode('PAN');
             dragStartRef.current = { x: e.clientX, y: e.clientY };
             initialTransformRef.current = { ...transform };
@@ -796,10 +1009,13 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
             initialTransformRef.current = { ...transform };
             e.preventDefault(); return;
         }
-        const isBackdropTarget = e.target === containerRef.current || (e.target instanceof HTMLElement && e.target.dataset.canvasBackdrop === 'true');
         if (isBackdropTarget && e.button === 0) {
             if (bulkConnectSourceIds) {
                 setBulkConnectSourceIds(null);
+                e.preventDefault();
+                return;
+            }
+            if (trySelectConnectionRef?.current?.(e.clientX, e.clientY)) {
                 e.preventDefault();
                 return;
             }
@@ -808,7 +1024,7 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
             setSelectionBox({ x: 0, y: 0, w: 0, h: 0 });
             if (!e.shiftKey) setSelectedNodeIds(new Set());
         }
-    }, [bulkConnectSourceIds, contextMenu, quickAddMenu, selectedConnectionId, showColorPicker, desktopPlatform, transform, spacePressed, setContextMenu, setQuickAddMenu, setSelectedConnectionId, setShowColorPicker, setBulkConnectSourceIds, setDragMode, setSelectionBox, setSelectedNodeIds, containerRef, dragStartRef, initialTransformRef, markInteractionActivity]);
+    }, [bulkConnectSourceIds, contextMenu, quickAddMenu, selectedConnectionId, showColorPicker, desktopPlatform, transform, spacePressed, trySelectConnectionRef, setContextMenu, setQuickAddMenu, setSelectedConnectionId, setShowColorPicker, setBulkConnectSourceIds, setDragMode, setSelectionBox, setSelectedNodeIds, containerRef, dragStartRef, initialTransformRef, markInteractionActivity]);
 
     const handleMouseDownCapture = useCallback((e: any) => {
         if (e.button !== 1) return;
@@ -1145,12 +1361,11 @@ export const useCanvasHandlers = ({ refs, state, ops }: UseCanvasHandlersProps) 
     }, [desktopPlatform, screenToWorld, setContextMenu]);
 
     const handleCanvasDoubleClick = useCallback((e: any) => {
-        if (desktopPlatform !== 'MAC') return;
-        if (e.target !== containerRef.current) return;
+        if (!isCanvasBackdropElement(e.target, containerRef.current)) return;
         e.preventDefault();
         const worldPos = screenToWorld(e.clientX, e.clientY);
         setContextMenu({ type: 'CANVAS', x: e.clientX, y: e.clientY, worldX: worldPos.x, worldY: worldPos.y });
-    }, [desktopPlatform, screenToWorld, setContextMenu, containerRef]);
+    }, [screenToWorld, setContextMenu, containerRef]);
 
     // ========== Connection Events ==========
     const handleResizeStart = useCallback((e: any, nodeId: string, direction: string = 'SE') => {

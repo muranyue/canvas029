@@ -1,7 +1,9 @@
-import { ModelConfig } from "../types";
+import type { PendingGenerationTask } from "../../../types";
+import { ModelConfig, type OnTaskCreatedCallback, type PollTaskOptions } from "../types";
 import { constructUrl, fetchThirdParty } from "../network";
+import { isAbortError, sleepWithAbort, throwIfAborted } from "../taskUtils";
 import { uploadImageSourceToImgbb } from "./sd2Assets";
-import { uploadAudioToTmpFiles } from "../../tmpFilesAudio";
+import { isTemporaryAudioUrlUsable, uploadAudioToTmpFiles } from "../../tmpFilesAudio";
 
 const SD25_DEFAULT_BASE_URL = "https://maxforai.top";
 export const SD20_PRIMARY_MODEL_ID = "MF-seedance-2.0";
@@ -10,6 +12,7 @@ const SD20_DEFAULT_MODEL_ID = SD20_PRIMARY_MODEL_ID;
 const SD20_FAST_DEFAULT_MODEL_ID = "HJ-seedance-2.0-fast";
 export const SD25_PRIMARY_MODEL_ID = "特惠HJ-seedance2.5-";
 export const SD25_MF_MODEL_ID = "MF-seedance-2.5";
+export const SD25_TR_MODEL_ID = "TR-sd2.5";
 export const SD25_AZ_MODEL_ID = "AZ-SD2.5";
 export const SD25_FALLBACK_MODEL_ID = "XB-SD2.5-30参";
 const SD25_PRIMARY_DEFAULT_MODEL_ID = SD25_PRIMARY_MODEL_ID;
@@ -34,6 +37,7 @@ const SD25_FAST_ALLOWED_RESOLUTIONS = new Set(["480p", "720p"]);
 const SD20_MAX_PROMPT_LENGTH = 10000;
 const SD25_MAX_PROMPT_LENGTH = 20000;
 const SD25_MF_MAX_PROMPT_LENGTH = 15000;
+const SD25_TR_MAX_PROMPT_LENGTH = 45000;
 const SD25_AZ_MAX_PROMPT_LENGTH = 25000;
 const SD20_MAX_IMAGES = 9;
 const SD20_MAX_VIDEOS = 3;
@@ -52,6 +56,13 @@ const SD25_MF_MAX_IMAGES = 30;
 const SD25_MF_MAX_VIDEOS = 10;
 const SD25_MF_MAX_AUDIOS = 10;
 const SD25_MF_MAX_MIXED = 50;
+const SD25_TR_MAX_IMAGES = 30;
+const SD25_TR_MAX_VIDEOS = 10;
+const SD25_TR_MAX_AUDIOS = 10;
+const SD25_TR_MAX_MIXED = 30;
+const SD25_TR_MAX_VIDEO_TOTAL_SEC = 30;
+const SD25_TR_VIDEO_TOLERANCE_SEC = 0.5;
+const SD25_TR_MAX_AUDIO_TOTAL_SEC = 30;
 const SD25_MAX_IMAGES = 30;
 const SD25_MAX_VIDEOS = 10;
 const SD25_MAX_AUDIOS = 10;
@@ -79,7 +90,7 @@ const SD25_MAX_CONSECUTIVE_POLL_ERRORS = 12;
 const SD25_MAX_CONSECUTIVE_AUTH_ERRORS = 3;
 
 export interface SD25RouteOption {
-    id: "primary" | "mf" | "official" | "fallback" | "hy" | "mo";
+    id: "primary" | "mf" | "tr" | "official" | "fallback" | "hy" | "mo" | "per_second";
     label: string;
     badge: string;
     modelId: string;
@@ -117,6 +128,13 @@ export const SD25_ROUTES: SD25RouteOption[] = [
         badge: "1080p特惠",
         modelId: SD25_MF_MODEL_ID,
         description: "480p/720p/1080p · 4–30秒 · 30图/10视频/10音频（合计≤50）",
+    },
+    {
+        id: "tr",
+        label: "长提示词全能（TR）",
+        badge: "45K/720p",
+        modelId: SD25_TR_MODEL_ID,
+        description: "720p · 5–30秒 · 30图/10视频/10音频（合计≤30）· 45K提示词 · ¥4.5/次",
     },
     {
         id: "official",
@@ -282,6 +300,7 @@ export interface SD25MediaInput {
     isVideo?: boolean;
     isAudio?: boolean;
     audioFile?: File;
+    audioUrlExpiresAt?: number;
 }
 
 const generateIdempotencyKey = (): string => {
@@ -318,13 +337,14 @@ const parseSD25Duration = (
     duration: string,
     defaultSeconds: number = 4,
     label: string = "SD 2.5",
-    maxSeconds: number = 30
+    maxSeconds: number = 30,
+    minSeconds: number = 4
 ): number => {
     const raw = String(duration || "").trim();
     if (!raw) return defaultSeconds;
     const parsed = parseInt(raw, 10);
-    if (!Number.isFinite(parsed) || parsed < 4 || parsed > maxSeconds) {
-        throw new Error(`${label} 输出时长仅支持 4–${maxSeconds} 秒整数。`);
+    if (!Number.isFinite(parsed) || parsed < minSeconds || parsed > maxSeconds) {
+        throw new Error(`${label} 输出时长仅支持 ${minSeconds}–${maxSeconds} 秒整数。`);
     }
     return parsed;
 };
@@ -637,8 +657,11 @@ const resolvePublicReferenceUrls = async (
 
     const audios = await Promise.all(
         rawAudios.map(async (item, index) => {
-            if (isPublicHttps443Url(item.src)) return item.src;
-            if (item.audioFile instanceof File) {
+            const hasLocalAudio = item.audioFile instanceof Blob;
+            if (isPublicHttps443Url(item.src) && (!hasLocalAudio || isTemporaryAudioUrlUsable(item.src, item.audioUrlExpiresAt))) {
+                return item.src;
+            }
+            if (hasLocalAudio && item.audioFile) {
                 if (enforceFileSizeLimits && item.audioFile.size > SD25_MAX_AUDIO_BYTES) {
                     throw new Error(`${label} 单个参考音频不能超过 15 MB。`);
                 }
@@ -742,6 +765,56 @@ const prepareSD25MfInputs = async (
     );
 
     return await resolvePublicReferenceUrls(rawImages, rawVideos, rawAudios, "SD 2.5 (MF)", false);
+};
+
+const prepareSD25TrInputs = async (
+    inputs: SD25MediaInput[]
+): Promise<{ images: string[]; videos: string[]; audios: string[] }> => {
+    const { rawImages, rawVideos, rawAudios } = splitRawMediaInputs(inputs);
+
+    validateInputCounts(
+        rawImages,
+        rawVideos,
+        rawAudios,
+        { images: SD25_TR_MAX_IMAGES, videos: SD25_TR_MAX_VIDEOS, audios: SD25_TR_MAX_AUDIOS, mixed: SD25_TR_MAX_MIXED },
+        "SD 2.5 (TR)"
+    );
+
+    if (rawVideos.length > 0 || rawAudios.length > 0) {
+        const [videoDurations, audioDurations] = await Promise.all([
+            Promise.all(rawVideos.map((item) => probeItemDuration(item, "video"))),
+            Promise.all(rawAudios.map((item) => probeItemDuration(item, "audio"))),
+        ]);
+
+        const maxAllowedVideoSec = SD25_TR_MAX_VIDEO_TOTAL_SEC + SD25_TR_VIDEO_TOLERANCE_SEC;
+        let totalVideoSeconds = 0;
+        for (let i = 0; i < videoDurations.length; i++) {
+            const d = videoDurations[i];
+            if (d === null) continue;
+            if (d < SD25_MIN_REF_DURATION_SEC || d > maxAllowedVideoSec) {
+                throw new Error(`SD 2.5 (TR) 第 ${i + 1} 段参考视频时长为 ${d.toFixed(1)} 秒，每段需在 ${SD25_MIN_REF_DURATION_SEC}–${SD25_TR_MAX_VIDEO_TOTAL_SEC} 秒之间。`);
+            }
+            totalVideoSeconds += d;
+        }
+        if (totalVideoSeconds > maxAllowedVideoSec) {
+            throw new Error(`SD 2.5 (TR) 参考视频合计实测时长为 ${totalVideoSeconds.toFixed(1)} 秒，不能超过 ${SD25_TR_MAX_VIDEO_TOTAL_SEC} 秒。`);
+        }
+
+        let totalAudioSeconds = 0;
+        for (let i = 0; i < audioDurations.length; i++) {
+            const d = audioDurations[i];
+            if (d === null) continue;
+            if (d < SD25_MIN_REF_DURATION_SEC || d > SD25_TR_MAX_AUDIO_TOTAL_SEC) {
+                throw new Error(`SD 2.5 (TR) 第 ${i + 1} 段参考音频时长为 ${d.toFixed(1)} 秒，每段需在 ${SD25_MIN_REF_DURATION_SEC}–${SD25_TR_MAX_AUDIO_TOTAL_SEC} 秒之间。`);
+            }
+            totalAudioSeconds += d;
+        }
+        if (totalAudioSeconds > SD25_TR_MAX_AUDIO_TOTAL_SEC) {
+            throw new Error(`SD 2.5 (TR) 参考音频合计实测时长为 ${totalAudioSeconds.toFixed(1)} 秒，不能超过 ${SD25_TR_MAX_AUDIO_TOTAL_SEC} 秒。`);
+        }
+    }
+
+    return await resolvePublicReferenceUrls(rawImages, rawVideos, rawAudios, "SD 2.5 (TR)", false);
 };
 
 const prepareSD25FastInputs = async (
@@ -1009,10 +1082,104 @@ const buildTaskEndpointUrl = (baseUrl: string, template: string, taskId: string)
     return `${base}/${encodedId}`;
 };
 
+const SD25_MAX_POLL_DURATION_MS = SD25_POLL_INTERVAL_MS * SD25_MAX_POLL_ATTEMPTS;
+
+export const pollSD25Task = async (
+    config: ModelConfig,
+    task: PendingGenerationTask,
+    options?: PollTaskOptions
+): Promise<string> => {
+    const label = task.label || "SD 2.5";
+    const baseUrl = String(task.baseUrl || config.baseUrl || SD25_DEFAULT_BASE_URL).trim() || SD25_DEFAULT_BASE_URL;
+    const queryUrl = task.queryUrl || buildTaskEndpointUrl(baseUrl, config.queryEndpoint || SD25_DEFAULT_QUERY_ENDPOINT, task.taskId);
+    const fallbackDownloadUrl = task.downloadUrl || buildTaskEndpointUrl(
+        baseUrl,
+        task.downloadEndpoint || config.downloadEndpoint || SD25_DEFAULT_DOWNLOAD_ENDPOINT,
+        task.taskId
+    );
+    const signal = options?.signal;
+    const maxDurationMs = task.maxDurationMs || SD25_MAX_POLL_DURATION_MS;
+    const pollStartedAt = task.createdAt || Date.now();
+
+    let consecutiveErrors = 0;
+    let consecutiveAuthErrors = 0;
+    let firstPoll = true;
+
+    while (firstPoll || Date.now() - pollStartedAt < maxDurationMs) {
+        throwIfAborted(signal);
+        const waitMs = firstPoll && options?.immediateFirstPoll ? 400 : SD25_POLL_INTERVAL_MS;
+        firstPoll = false;
+        await sleepWithAbort(waitMs, signal);
+
+        let check: any;
+        try {
+            check = await fetchThirdParty(queryUrl, "GET", null, config, {
+                timeout: 15000,
+                extraHeaders: {
+                    Accept: "application/json",
+                },
+            });
+            consecutiveErrors = 0;
+            consecutiveAuthErrors = 0;
+        } catch (error: any) {
+            if (isAbortError(error)) throw error;
+            const statusCode = error?.status;
+            if (statusCode === 429) {
+                await sleepWithAbort(SD25_POLL_INTERVAL_MS, signal);
+                continue;
+            }
+            if (statusCode === 401 || statusCode === 403) {
+                consecutiveAuthErrors++;
+                if (consecutiveAuthErrors >= SD25_MAX_CONSECUTIVE_AUTH_ERRORS) {
+                    throw error;
+                }
+                continue;
+            }
+            if (error?.isNonRetryable && statusCode !== 404) {
+                throw error;
+            }
+            consecutiveErrors++;
+            if (consecutiveErrors >= SD25_MAX_CONSECUTIVE_POLL_ERRORS) {
+                throw error;
+            }
+            continue;
+        }
+
+        throwIfAborted(signal);
+        const status = extractSD25Status(check);
+        const deliveryStatus = extractSD25DeliveryStatus(check);
+
+        if (
+            ["failed", "failure", "error", "cancelled", "canceled", "expired"].includes(status) ||
+            ["failed", "error", "expired"].includes(deliveryStatus)
+        ) {
+            const terminalError = new Error(`${label} failed: ${extractSD25Error(check)}`);
+            (terminalError as any).isTerminalFailure = true;
+            throw terminalError;
+        }
+
+        if (deliveryStatus) {
+            if (deliveryStatus === "ready") {
+                return extractSD25PlayableUrl(check, baseUrl) || fallbackDownloadUrl;
+            }
+            continue;
+        }
+
+        if (["completed", "succeeded", "success", "finished", "ok"].includes(status)) {
+            return extractSD25PlayableUrl(check, baseUrl) || fallbackDownloadUrl;
+        }
+    }
+
+    throw new Error(`${label} generation timed out`);
+};
+
 const submitAndPollSD25Task = async (
     config: ModelConfig,
     payload: Record<string, any>,
-    label: string
+    label: string,
+    modelName: string = "SD 2.5",
+    onTaskCreated?: OnTaskCreatedCallback,
+    signal?: AbortSignal
 ): Promise<string> => {
     const baseUrl = String(config.baseUrl || SD25_DEFAULT_BASE_URL).trim() || SD25_DEFAULT_BASE_URL;
     const createEndpoint = String(config.endpoint || SD25_DEFAULT_CREATE_ENDPOINT).trim() || SD25_DEFAULT_CREATE_ENDPOINT;
@@ -1055,70 +1222,23 @@ const submitAndPollSD25Task = async (
         taskId
     );
 
-    let consecutiveErrors = 0;
-    let consecutiveAuthErrors = 0;
+    const pendingTask: PendingGenerationTask = {
+        taskId,
+        provider: "sd25",
+        kind: "VIDEO",
+        modelName,
+        modelId: String(payload.model || config.modelId || "").trim() || undefined,
+        label,
+        baseUrl,
+        queryUrl,
+        downloadUrl: fallbackDownloadUrl,
+        downloadEndpoint: config.downloadEndpoint || SD25_DEFAULT_DOWNLOAD_ENDPOINT,
+        createdAt: Date.now(),
+        maxDurationMs: SD25_MAX_POLL_DURATION_MS,
+    };
+    onTaskCreated?.(pendingTask);
 
-    for (let attempt = 0; attempt < SD25_MAX_POLL_ATTEMPTS; attempt++) {
-        await new Promise((resolve) => window.setTimeout(resolve, SD25_POLL_INTERVAL_MS));
-
-        let check: any;
-        try {
-            check = await fetchThirdParty(queryUrl, "GET", null, config, {
-                timeout: 15000,
-                extraHeaders: {
-                    Accept: "application/json",
-                },
-            });
-            consecutiveErrors = 0;
-            consecutiveAuthErrors = 0;
-        } catch (error: any) {
-            const statusCode = error?.status;
-            if (statusCode === 429) {
-                await new Promise((resolve) => window.setTimeout(resolve, SD25_POLL_INTERVAL_MS));
-                continue;
-            }
-            if (statusCode === 401 || statusCode === 403) {
-                consecutiveAuthErrors++;
-                if (consecutiveAuthErrors >= SD25_MAX_CONSECUTIVE_AUTH_ERRORS) {
-                    throw error;
-                }
-                continue;
-            }
-            if (error?.isNonRetryable && statusCode !== 404) {
-                throw error;
-            }
-            consecutiveErrors++;
-            if (consecutiveErrors >= SD25_MAX_CONSECUTIVE_POLL_ERRORS) {
-                throw error;
-            }
-            continue;
-        }
-
-        const status = extractSD25Status(check);
-        const deliveryStatus = extractSD25DeliveryStatus(check);
-
-        if (
-            ["failed", "failure", "error", "cancelled", "canceled", "expired"].includes(status) ||
-            ["failed", "error", "expired"].includes(deliveryStatus)
-        ) {
-            const terminalError = new Error(`${label} failed: ${extractSD25Error(check)}`);
-            (terminalError as any).isTerminalFailure = true;
-            throw terminalError;
-        }
-
-        if (deliveryStatus) {
-            if (deliveryStatus === "ready") {
-                return extractSD25PlayableUrl(check, baseUrl) || fallbackDownloadUrl;
-            }
-            continue;
-        }
-
-        if (["completed", "succeeded", "success", "finished", "ok"].includes(status)) {
-            return extractSD25PlayableUrl(check, baseUrl) || fallbackDownloadUrl;
-        }
-    }
-
-    throw new Error(`${label} generation timed out`);
+    return await pollSD25Task(config, pendingTask, { signal });
 };
 
 export const generateSD25FallbackVideo = async (
@@ -1127,7 +1247,8 @@ export const generateSD25FallbackVideo = async (
     aspectRatio: string,
     _resolution: string,
     duration: string,
-    inputMedia: SD25MediaInput[]
+    inputMedia: SD25MediaInput[],
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal; modelName?: string }
 ): Promise<string> => {
     const normalizedPrompt = normalizeSD25Prompt(prompt, "SD 2.5 兜底");
     const durationSeconds = parseSD25Duration(duration, 4, "SD 2.5 兜底");
@@ -1147,7 +1268,14 @@ export const generateSD25FallbackVideo = async (
     if (videos.length > 0) payload.videos = videos;
     if (audios.length > 0) payload.audios = audios;
 
-    return await submitAndPollSD25Task(config, payload, "SD 2.5 兜底");
+    return await submitAndPollSD25Task(
+        config,
+        payload,
+        "SD 2.5 兜底",
+        options?.modelName || "SD 2.5",
+        options?.onTaskCreated,
+        options?.signal
+    );
 };
 
 const resolveSD25FallbackConfig = (primaryConfig: ModelConfig): ModelConfig => {
@@ -1174,7 +1302,8 @@ export const generateSD25Video = async (
     resolution: string,
     duration: string,
     inputMedia: SD25MediaInput[],
-    isStartEndMode: boolean = false
+    isStartEndMode: boolean = false,
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal; modelName?: string }
 ): Promise<string> => {
     const rawSplit = splitRawMediaInputs(inputMedia || []);
     const parsedDuration = parseInt(String(duration || "").trim(), 10);
@@ -1185,10 +1314,11 @@ export const generateSD25Video = async (
             : hasHeavyOrMediaRefs
                 ? "5s"
                 : "4s";
+    const resolvedModelName = options?.modelName || "SD 2.5";
 
     const selectedModelId = String(config.modelId || SD25_PRIMARY_DEFAULT_MODEL_ID).trim() || SD25_PRIMARY_DEFAULT_MODEL_ID;
     if (selectedModelId === SD25_FALLBACK_DEFAULT_MODEL_ID) {
-        return await generateSD25FallbackVideo(config, prompt, aspectRatio, "720p", fallbackDuration, inputMedia || []);
+        return await generateSD25FallbackVideo(config, prompt, aspectRatio, "720p", fallbackDuration, inputMedia || [], options);
     }
 
     const allowAutoFallback = config.fallbackEnabled !== false;
@@ -1215,15 +1345,50 @@ export const generateSD25Video = async (
         if (audios.length > 0) payload.audios = audios;
 
         try {
-            return await submitAndPollSD25Task(config, payload, routeLabel);
+            return await submitAndPollSD25Task(config, payload, routeLabel, resolvedModelName, options?.onTaskCreated, options?.signal);
         } catch (primaryError: any) {
+            if (isAbortError(primaryError)) throw primaryError;
             const canUseFallback = !(rawSplit.rawAudios.length > 0 && rawSplit.rawImages.length === 0);
             if (!allowAutoFallback || !canUseFallback || !shouldFallbackFromPrimarySD25(primaryError)) {
                 throw primaryError;
             }
             console.warn(`[${routeLabel}] 当前线路失败，自动切换至 ${SD25_FALLBACK_MODEL_ID} 兜底线路:`, primaryError);
             const fallbackConfig = resolveSD25FallbackConfig(config);
-            return await generateSD25FallbackVideo(fallbackConfig, prompt, aspectRatio, "720p", fallbackDuration, inputMedia || []);
+            return await generateSD25FallbackVideo(fallbackConfig, prompt, aspectRatio, "720p", fallbackDuration, inputMedia || [], options);
+        }
+    }
+
+    if (selectedModelId === SD25_TR_MODEL_ID) {
+        const routeLabel = "SD 2.5 (TR)";
+        const normalizedPrompt = normalizeSD25Prompt(prompt, routeLabel, SD25_TR_MAX_PROMPT_LENGTH);
+        const durationSeconds = parseSD25Duration(duration, 30, routeLabel, 30, 5);
+        const normalizedRatio = normalizeSD25Ratio(aspectRatio);
+
+        const { images, videos, audios } = await prepareSD25TrInputs(inputMedia || []);
+
+        const payload: Record<string, any> = {
+            model: selectedModelId,
+            prompt: normalizedPrompt,
+            duration: durationSeconds,
+            aspect_ratio: normalizedRatio,
+            resolution: "720p",
+        };
+
+        if (images.length > 0) payload.images = images;
+        if (videos.length > 0) payload.videos = videos;
+        if (audios.length > 0) payload.audios = audios;
+
+        try {
+            return await submitAndPollSD25Task(config, payload, routeLabel, resolvedModelName, options?.onTaskCreated, options?.signal);
+        } catch (primaryError: any) {
+            if (isAbortError(primaryError)) throw primaryError;
+            const canUseFallback = !(rawSplit.rawAudios.length > 0 && rawSplit.rawImages.length === 0);
+            if (!allowAutoFallback || !canUseFallback || !shouldFallbackFromPrimarySD25(primaryError)) {
+                throw primaryError;
+            }
+            console.warn(`[${routeLabel}] 当前线路失败，自动切换至 ${SD25_FALLBACK_MODEL_ID} 兜底线路:`, primaryError);
+            const fallbackConfig = resolveSD25FallbackConfig(config);
+            return await generateSD25FallbackVideo(fallbackConfig, prompt, aspectRatio, "720p", fallbackDuration, inputMedia || [], options);
         }
     }
 
@@ -1234,7 +1399,7 @@ export const generateSD25Video = async (
             throw new Error(`SD 2.5 当前线路（${selectedModelId}）不支持参考视频，请切换至兜底线路（${SD25_FALLBACK_MODEL_ID}）或开启自动切换兜底线路。`);
         }
         const fallbackConfig = resolveSD25FallbackConfig(config);
-        return await generateSD25FallbackVideo(fallbackConfig, prompt, aspectRatio, "720p", fallbackDuration, inputMedia || []);
+        return await generateSD25FallbackVideo(fallbackConfig, prompt, aspectRatio, "720p", fallbackDuration, inputMedia || [], options);
     }
 
     const routeLabel = isAzRoute ? "SD 2.5 (AZ)" : "SD 2.5";
@@ -1269,15 +1434,16 @@ export const generateSD25Video = async (
     if (audios.length > 0) payload.audios = audios;
 
     try {
-        return await submitAndPollSD25Task(config, payload, routeLabel);
+        return await submitAndPollSD25Task(config, payload, routeLabel, resolvedModelName, options?.onTaskCreated, options?.signal);
     } catch (primaryError: any) {
+        if (isAbortError(primaryError)) throw primaryError;
         const canUseFallback = !(rawSplit.rawAudios.length > 0 && rawSplit.rawImages.length === 0);
         if (!allowAutoFallback || !canUseFallback || !shouldFallbackFromPrimarySD25(primaryError)) {
             throw primaryError;
         }
         console.warn(`[${routeLabel}] 当前线路失败，自动切换至 ${SD25_FALLBACK_MODEL_ID} 兜底线路:`, primaryError);
         const fallbackConfig = resolveSD25FallbackConfig(config);
-        return await generateSD25FallbackVideo(fallbackConfig, prompt, aspectRatio, "720p", fallbackDuration, inputMedia || []);
+        return await generateSD25FallbackVideo(fallbackConfig, prompt, aspectRatio, "720p", fallbackDuration, inputMedia || [], options);
     }
 };
 
@@ -1287,7 +1453,8 @@ export const generateSD25FastVideo = async (
     aspectRatio: string,
     resolution: string,
     duration: string,
-    inputMedia: SD25MediaInput[]
+    inputMedia: SD25MediaInput[],
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal; modelName?: string }
 ): Promise<string> => {
     const normalizedPrompt = normalizeSD25Prompt(prompt, "SD 2.5 Fast");
     const durationSeconds = parseSD25Duration(duration, 5, "SD 2.5 Fast");
@@ -1308,7 +1475,7 @@ export const generateSD25FastVideo = async (
     if (videos.length > 0) payload.videos = videos;
     if (audios.length > 0) payload.audios = audios;
 
-    return await submitAndPollSD25Task(config, payload, "SD 2.5 Fast");
+    return await submitAndPollSD25Task(config, payload, "SD 2.5 Fast", options?.modelName || "SD 2.5 Fast", options?.onTaskCreated, options?.signal);
 };
 
 export const generateSD20Video = async (
@@ -1317,7 +1484,8 @@ export const generateSD20Video = async (
     aspectRatio: string,
     resolution: string,
     duration: string,
-    inputMedia: SD25MediaInput[]
+    inputMedia: SD25MediaInput[],
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal; modelName?: string }
 ): Promise<string> => {
     const selectedModelId = String(config.modelId || SD20_DEFAULT_MODEL_ID).trim() || SD20_DEFAULT_MODEL_ID;
     const isHyRoute = selectedModelId === SD20_HY_MODEL_ID;
@@ -1346,7 +1514,7 @@ export const generateSD20Video = async (
     if (videos.length > 0) payload.videos = videos;
     if (audios.length > 0) payload.audios = audios;
 
-    return await submitAndPollSD25Task(config, payload, routeLabel);
+    return await submitAndPollSD25Task(config, payload, routeLabel, options?.modelName || "SD 2.0", options?.onTaskCreated, options?.signal);
 };
 
 export const generateSD20FastVideo = async (
@@ -1356,7 +1524,8 @@ export const generateSD20FastVideo = async (
     resolution: string,
     duration: string,
     inputMedia: SD25MediaInput[],
-    isStartEndMode: boolean = false
+    isStartEndMode: boolean = false,
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal; modelName?: string }
 ): Promise<string> => {
     const normalizedPrompt = normalizeSD25Prompt(prompt, "SD 2.0 Fast", SD25_MAX_PROMPT_LENGTH);
     const durationSeconds = parseSD25Duration(duration, 5, "SD 2.0 Fast", 15);
@@ -1384,5 +1553,5 @@ export const generateSD20FastVideo = async (
 
     if (audios.length > 0) payload.audios = audios;
 
-    return await submitAndPollSD25Task(config, payload, "SD 2.0 Fast");
+    return await submitAndPollSD25Task(config, payload, "SD 2.0 Fast", options?.modelName || "SD 2.0 Fast", options?.onTaskCreated, options?.signal);
 };

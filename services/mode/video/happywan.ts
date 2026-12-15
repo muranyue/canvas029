@@ -1,11 +1,15 @@
-import { ModelConfig } from "../types";
+import type { PendingGenerationTask } from "../../../types";
+import { ModelConfig, type OnTaskCreatedCallback, type PollTaskOptions } from "../types";
 import { constructUrl, fetchThirdParty } from "../network";
+import { isAbortError, sleepWithAbort, throwIfAborted } from "../taskUtils";
 import { uploadImageSourceToImgbb } from "./sd2Assets";
-import { uploadAudioToTmpFiles } from "../../tmpFilesAudio";
+import { isTemporaryAudioUrlUsable, uploadAudioToTmpFiles } from "../../tmpFilesAudio";
 import { checkRoutesStatus, type SD25RouteOption, type SD25RouteProbeResult } from "./sd25";
 
 const HAPPYWAN_DEFAULT_BASE_URL = "https://maxforai.top";
 export const HAPPYWAN_PRIMARY_MODEL_ID = "HJ-Happywan";
+export const HAPPYWAN_PER_SECOND_MODEL_ID = "HJ-Happywan-秒";
+export const HAPPYWAN_PER_SECOND_MAX_DURATION_SEC = 25;
 export const HAPPYWAN_MO_MODEL_ID = "MO-happy-wan";
 const HAPPYWAN_DEFAULT_MODEL_ID = HAPPYWAN_PRIMARY_MODEL_ID;
 const HAPPYWAN_PRIME_DEFAULT_MODEL_ID = "DM-Happywan-prime";
@@ -18,6 +22,7 @@ const HAPPYWAN_MO_ALLOWED_RESOLUTIONS = new Set(["720p", "1080p"]);
 const HAPPYWAN_ALLOWED_RATIOS = new Set(["16:9", "9:16", "4:3", "3:4", "1:1", "21:9", "adaptive"]);
 const HAPPYWAN_PRIME_ALLOWED_RATIOS = new Set(["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]);
 const HAPPYWAN_MAX_PROMPT_LENGTH = 25000;
+const HAPPYWAN_PER_SECOND_MAX_PROMPT_LENGTH = 20000;
 const HAPPYWAN_MO_MAX_PROMPT_LENGTH = 30000;
 const HAPPYWAN_MAX_IMAGES = 50;
 const HAPPYWAN_MAX_VIDEOS = 10;
@@ -28,9 +33,20 @@ const HAPPYWAN_MAX_REF_DURATION_SEC = 45;
 const HAPPYWAN_PROBE_TIMEOUT_MS = 3000;
 const HAPPYWAN_IMAGE_UPLOAD_CONCURRENCY = 4;
 
-const HAPPYWAN_POLL_INTERVAL_MS = 5000;
-const HAPPYWAN_MAX_POLL_ATTEMPTS = 240;
-const HAPPYWAN_MAX_CONSECUTIVE_POLL_ERRORS = 12;
+const HAPPYWAN_POLL_INTERVAL_INITIAL_MS = 25_000;
+const HAPPYWAN_POLL_INTERVAL_MEDIUM_MS = 15_000;
+const HAPPYWAN_POLL_INTERVAL_LATE_MS = 10_000;
+const HAPPYWAN_POLL_INITIAL_PHASE_MS = 5 * 60 * 1000;
+const HAPPYWAN_POLL_MEDIUM_PHASE_MS = 15 * 60 * 1000;
+export const HAPPYWAN_MAX_POLL_DURATION_MS = 60 * 60 * 1000;
+const HAPPYWAN_POLL_REQUEST_TIMEOUT_MS = 20_000;
+const HAPPYWAN_MAX_CONSECUTIVE_POLL_ERRORS = 20;
+
+export const getHappyWanPollIntervalMs = (elapsedMs: number): number => {
+    if (elapsedMs < HAPPYWAN_POLL_INITIAL_PHASE_MS) return HAPPYWAN_POLL_INTERVAL_INITIAL_MS;
+    if (elapsedMs < HAPPYWAN_POLL_MEDIUM_PHASE_MS) return HAPPYWAN_POLL_INTERVAL_MEDIUM_MS;
+    return HAPPYWAN_POLL_INTERVAL_LATE_MS;
+};
 
 export const HAPPYWAN_ROUTES: SD25RouteOption[] = [
     {
@@ -38,14 +54,21 @@ export const HAPPYWAN_ROUTES: SD25RouteOption[] = [
         label: "默认主线路（HJ）",
         badge: "推荐",
         modelId: HAPPYWAN_PRIMARY_MODEL_ID,
-        description: "480p/720p/1080p · 4–45秒 · 50图/10视频/10音频 · 支持首尾帧与自适应比例",
+        description: "480p/720p/1080p · >25秒走此线路 · 50图/10视频/10音频 · 支持首尾帧与自适应比例",
+    },
+    {
+        id: "per_second",
+        label: "按秒计费线路（HJ-秒）",
+        badge: "≤25秒强制",
+        modelId: HAPPYWAN_PER_SECOND_MODEL_ID,
+        description: "480p ¥0.12/s · 720p ¥0.18/s · 1080p ¥0.28/s · 25秒以内自动强制走此线路",
     },
     {
         id: "mo",
         label: "特惠线路（MO）",
         badge: "视频参考不加价",
         modelId: HAPPYWAN_MO_MODEL_ID,
-        description: "720p/1080p · 4–45秒 · 50图/10视频/10音频 · 720p ¥3.5 / 1080p ¥5",
+        description: "720p/1080p · >25秒走此线路 · 50图/10视频/10音频 · 720p ¥3.5 / 1080p ¥5",
     },
 ];
 
@@ -61,6 +84,7 @@ export interface HappyWanMediaInput {
     isVideo?: boolean;
     isAudio?: boolean;
     audioFile?: File;
+    audioUrlExpiresAt?: number;
 }
 
 const generateIdempotencyKey = (): string => {
@@ -93,10 +117,26 @@ const normalizeHappyWanPrompt = (
     return normalized;
 };
 
-const parseHappyWanDuration = (duration: string, defaultSeconds: number = 5): number => {
-    const parsed = parseInt(String(duration || "").trim(), 10);
+export const parseHappyWanDurationSeconds = (
+    duration: string | number | undefined,
+    defaultSeconds: number = 5
+): number => {
+    const parsed = typeof duration === "number" ? Math.trunc(duration) : parseInt(String(duration || "").trim(), 10);
     if (!Number.isFinite(parsed)) return defaultSeconds;
     return Math.min(45, Math.max(4, parsed));
+};
+
+export const resolveHappyWanEffectiveModelId = (
+    configuredModelId: string | undefined,
+    duration: string | number | undefined
+): string => {
+    const normalizedConfigured = String(configuredModelId || HAPPYWAN_DEFAULT_MODEL_ID).trim() || HAPPYWAN_DEFAULT_MODEL_ID;
+    const defaultSeconds = normalizedConfigured === HAPPYWAN_MO_MODEL_ID ? 4 : 5;
+    const durationSeconds = parseHappyWanDurationSeconds(duration, defaultSeconds);
+    if (durationSeconds <= HAPPYWAN_PER_SECOND_MAX_DURATION_SEC) {
+        return HAPPYWAN_PER_SECOND_MODEL_ID;
+    }
+    return normalizedConfigured;
 };
 
 const normalizeHappyWanResolution = (resolution: string): string => {
@@ -342,8 +382,11 @@ const prepareHappyWanInputs = async (
 
     const audios = await Promise.all(
         rawAudios.map(async (item, index) => {
-            if (isPublicHttps443Url(item.src)) return item.src;
-            if (item.audioFile instanceof File) {
+            const hasLocalAudio = item.audioFile instanceof Blob;
+            if (isPublicHttps443Url(item.src) && (!hasLocalAudio || isTemporaryAudioUrlUsable(item.src, item.audioUrlExpiresAt))) {
+                return item.src;
+            }
+            if (hasLocalAudio && item.audioFile) {
                 const uploaded = await uploadAudioToTmpFiles(item.audioFile);
                 if (!isPublicHttps443Url(uploaded.url)) {
                     throw new Error(`${label} reference audios must resolve to a public HTTPS (port 443) URL.`);
@@ -498,10 +541,97 @@ const buildTaskEndpointUrl = (baseUrl: string, template: string, taskId: string)
     return `${base}/${encodedId}`;
 };
 
+export const pollHappyWanTask = async (
+    config: ModelConfig,
+    task: PendingGenerationTask,
+    options?: PollTaskOptions
+): Promise<string> => {
+    const label = task.label || "HappyWan";
+    const baseUrl = String(task.baseUrl || config.baseUrl || HAPPYWAN_DEFAULT_BASE_URL).trim() || HAPPYWAN_DEFAULT_BASE_URL;
+    const queryUrl = task.queryUrl || buildTaskEndpointUrl(baseUrl, config.queryEndpoint || HAPPYWAN_DEFAULT_QUERY_ENDPOINT, task.taskId);
+    const fallbackDownloadUrl = task.downloadUrl || buildTaskEndpointUrl(
+        baseUrl,
+        task.downloadEndpoint || config.downloadEndpoint || HAPPYWAN_DEFAULT_DOWNLOAD_ENDPOINT,
+        task.taskId
+    );
+    const signal = options?.signal;
+    const maxDurationMs = task.maxDurationMs || HAPPYWAN_MAX_POLL_DURATION_MS;
+    const pollStartedAt = task.createdAt || Date.now();
+
+    let consecutiveErrors = 0;
+    let firstPoll = true;
+
+    while (firstPoll || Date.now() - pollStartedAt < maxDurationMs) {
+        throwIfAborted(signal);
+        const elapsedMs = Math.max(0, Date.now() - pollStartedAt);
+        const waitMs = firstPoll && options?.immediateFirstPoll
+            ? 400
+            : Math.min(
+                getHappyWanPollIntervalMs(elapsedMs),
+                Math.max(1000, maxDurationMs - elapsedMs)
+            );
+        firstPoll = false;
+        await sleepWithAbort(waitMs, signal);
+
+        let check: any;
+        try {
+            check = await fetchThirdParty(queryUrl, "GET", null, config, {
+                timeout: HAPPYWAN_POLL_REQUEST_TIMEOUT_MS,
+                extraHeaders: {
+                    Accept: "application/json",
+                },
+            });
+            consecutiveErrors = 0;
+        } catch (error: any) {
+            if (isAbortError(error)) throw error;
+            if (error?.status === 429) {
+                const backoffMs = getHappyWanPollIntervalMs(Math.max(0, Date.now() - pollStartedAt));
+                await sleepWithAbort(backoffMs, signal);
+                continue;
+            }
+            if (error?.isNonRetryable && error?.status !== 404) {
+                throw error;
+            }
+            consecutiveErrors++;
+            if (consecutiveErrors >= HAPPYWAN_MAX_CONSECUTIVE_POLL_ERRORS) {
+                throw error;
+            }
+            continue;
+        }
+
+        throwIfAborted(signal);
+        const status = extractHappyWanStatus(check);
+        const deliveryStatus = extractHappyWanDeliveryStatus(check);
+
+        if (
+            ["failed", "failure", "error", "cancelled", "canceled", "expired"].includes(status) ||
+            ["failed", "error", "expired"].includes(deliveryStatus)
+        ) {
+            throw new Error(`${label} failed: ${extractHappyWanError(check)}`);
+        }
+
+        if (deliveryStatus) {
+            if (deliveryStatus === "ready") {
+                return extractHappyWanPlayableUrl(check, baseUrl) || fallbackDownloadUrl;
+            }
+            continue;
+        }
+
+        if (["completed", "succeeded", "success", "finished", "ok"].includes(status)) {
+            return extractHappyWanPlayableUrl(check, baseUrl) || fallbackDownloadUrl;
+        }
+    }
+
+    throw new Error(`${label} generation timed out after ${Math.round(maxDurationMs / 60000)} minutes (task_id: ${task.taskId})`);
+};
+
 const submitAndPollHappyWanTask = async (
     config: ModelConfig,
     payload: Record<string, any>,
-    label: string
+    label: string,
+    modelName: string = "HappyWan",
+    onTaskCreated?: OnTaskCreatedCallback,
+    signal?: AbortSignal
 ): Promise<string> => {
     const baseUrl = String(config.baseUrl || HAPPYWAN_DEFAULT_BASE_URL).trim() || HAPPYWAN_DEFAULT_BASE_URL;
     const createEndpoint = String(config.endpoint || HAPPYWAN_DEFAULT_CREATE_ENDPOINT).trim() || HAPPYWAN_DEFAULT_CREATE_ENDPOINT;
@@ -542,58 +672,23 @@ const submitAndPollHappyWanTask = async (
         taskId
     );
 
-    let consecutiveErrors = 0;
+    const pendingTask: PendingGenerationTask = {
+        taskId,
+        provider: "happywan",
+        kind: "VIDEO",
+        modelName,
+        modelId: String(payload.model || config.modelId || "").trim() || undefined,
+        label,
+        baseUrl,
+        queryUrl,
+        downloadUrl: fallbackDownloadUrl,
+        downloadEndpoint: config.downloadEndpoint || HAPPYWAN_DEFAULT_DOWNLOAD_ENDPOINT,
+        createdAt: Date.now(),
+        maxDurationMs: HAPPYWAN_MAX_POLL_DURATION_MS,
+    };
+    onTaskCreated?.(pendingTask);
 
-    for (let attempt = 0; attempt < HAPPYWAN_MAX_POLL_ATTEMPTS; attempt++) {
-        await new Promise((resolve) => window.setTimeout(resolve, HAPPYWAN_POLL_INTERVAL_MS));
-
-        let check: any;
-        try {
-            check = await fetchThirdParty(queryUrl, "GET", null, config, {
-                timeout: 15000,
-                extraHeaders: {
-                    Accept: "application/json",
-                },
-            });
-            consecutiveErrors = 0;
-        } catch (error: any) {
-            if (error?.status === 429) {
-                await new Promise((resolve) => window.setTimeout(resolve, HAPPYWAN_POLL_INTERVAL_MS));
-                continue;
-            }
-            if (error?.isNonRetryable && error?.status !== 404) {
-                throw error;
-            }
-            consecutiveErrors++;
-            if (consecutiveErrors >= HAPPYWAN_MAX_CONSECUTIVE_POLL_ERRORS) {
-                throw error;
-            }
-            continue;
-        }
-
-        const status = extractHappyWanStatus(check);
-        const deliveryStatus = extractHappyWanDeliveryStatus(check);
-
-        if (
-            ["failed", "failure", "error", "cancelled", "canceled", "expired"].includes(status) ||
-            ["failed", "error", "expired"].includes(deliveryStatus)
-        ) {
-            throw new Error(`${label} failed: ${extractHappyWanError(check)}`);
-        }
-
-        if (deliveryStatus) {
-            if (deliveryStatus === "ready") {
-                return extractHappyWanPlayableUrl(check, baseUrl) || fallbackDownloadUrl;
-            }
-            continue;
-        }
-
-        if (["completed", "succeeded", "success", "finished", "ok"].includes(status)) {
-            return extractHappyWanPlayableUrl(check, baseUrl) || fallbackDownloadUrl;
-        }
-    }
-
-    throw new Error(`${label} generation timed out`);
+    return await pollHappyWanTask(config, pendingTask, { signal });
 };
 
 export const generateHappyWanVideo = async (
@@ -603,18 +698,25 @@ export const generateHappyWanVideo = async (
     resolution: string,
     duration: string,
     inputMedia: HappyWanMediaInput[],
-    isStartEndMode: boolean = false
+    isStartEndMode: boolean = false,
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal; modelName?: string }
 ): Promise<string> => {
-    const selectedModelId = String(config.modelId || HAPPYWAN_DEFAULT_MODEL_ID).trim() || HAPPYWAN_DEFAULT_MODEL_ID;
+    const configuredModelId = String(config.modelId || HAPPYWAN_DEFAULT_MODEL_ID).trim() || HAPPYWAN_DEFAULT_MODEL_ID;
+    const durationSeconds = parseHappyWanDurationSeconds(duration, configuredModelId === HAPPYWAN_MO_MODEL_ID ? 4 : 5);
+    const selectedModelId = resolveHappyWanEffectiveModelId(configuredModelId, durationSeconds);
+    const isPerSecondRoute = selectedModelId === HAPPYWAN_PER_SECOND_MODEL_ID;
     const isMoRoute = selectedModelId === HAPPYWAN_MO_MODEL_ID;
-    const routeLabel = isMoRoute ? "HappyWan (MO)" : "HappyWan";
+    const routeLabel = isPerSecondRoute ? "HappyWan (按秒)" : isMoRoute ? "HappyWan (MO)" : "HappyWan";
 
     const normalizedPrompt = normalizeHappyWanPrompt(
         prompt,
         routeLabel,
-        isMoRoute ? HAPPYWAN_MO_MAX_PROMPT_LENGTH : HAPPYWAN_MAX_PROMPT_LENGTH
+        isPerSecondRoute
+            ? HAPPYWAN_PER_SECOND_MAX_PROMPT_LENGTH
+            : isMoRoute
+                ? HAPPYWAN_MO_MAX_PROMPT_LENGTH
+                : HAPPYWAN_MAX_PROMPT_LENGTH
     );
-    const durationSeconds = parseHappyWanDuration(duration, isMoRoute ? 4 : 5);
     const normalizedRatio = normalizeHappyWanRatio(
         aspectRatio,
         isMoRoute ? HAPPYWAN_PRIME_ALLOWED_RATIOS : HAPPYWAN_ALLOWED_RATIOS
@@ -649,7 +751,14 @@ export const generateHappyWanVideo = async (
     if (videos.length > 0) payload.videos = videos;
     if (audios.length > 0) payload.audios = audios;
 
-    return await submitAndPollHappyWanTask(config, payload, routeLabel);
+    return await submitAndPollHappyWanTask(
+        config,
+        payload,
+        routeLabel,
+        options?.modelName || "HappyWan",
+        options?.onTaskCreated,
+        options?.signal
+    );
 };
 
 export const generateHappyWanPrimeVideo = async (
@@ -658,10 +767,11 @@ export const generateHappyWanPrimeVideo = async (
     aspectRatio: string,
     resolution: string,
     duration: string,
-    inputMedia: HappyWanMediaInput[]
+    inputMedia: HappyWanMediaInput[],
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal; modelName?: string }
 ): Promise<string> => {
     const normalizedPrompt = normalizeHappyWanPrompt(prompt, "HappyWan Prime");
-    const durationSeconds = parseHappyWanDuration(duration);
+    const durationSeconds = parseHappyWanDurationSeconds(duration);
     const normalizedRatio = normalizeHappyWanRatio(aspectRatio, HAPPYWAN_PRIME_ALLOWED_RATIOS);
     const normalizedResolution = String(resolution || "720p").trim() || "720p";
 
@@ -682,5 +792,12 @@ export const generateHappyWanPrimeVideo = async (
     if (videos.length > 0) payload.videos = videos;
     if (audios.length > 0) payload.audios = audios;
 
-    return await submitAndPollHappyWanTask(config, payload, "HappyWan Prime");
+    return await submitAndPollHappyWanTask(
+        config,
+        payload,
+        "HappyWan Prime",
+        options?.modelName || "HappyWan Prime",
+        options?.onTaskCreated,
+        options?.signal
+    );
 };

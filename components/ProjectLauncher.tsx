@@ -8,6 +8,7 @@ interface ProjectLauncherProps {
     projects: ProjectMeta[];
     isReady: boolean;
     lastOpenedProjectId: string | null;
+    activeTaskCountsByProject?: Record<string, number>;
     isDark: boolean;
     onToggleTheme: (dark: boolean) => void;
     onOpenProject: (projectId: string) => void;
@@ -121,6 +122,7 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
     projects,
     isReady,
     lastOpenedProjectId,
+    activeTaskCountsByProject,
     isDark,
     onToggleTheme,
     onOpenProject,
@@ -1251,6 +1253,12 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                                                     <div className="h-px w-full bg-white/[0.07] my-0.5" />
 
                                                     <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                                        {(activeTaskCountsByProject?.[project.id] || 0) > 0 && (
+                                                            <span className="px-2.5 py-0.5 rounded-full font-semibold border border-lime-400/40 bg-lime-500/15 text-lime-300 flex items-center gap-1">
+                                                                <Icons.Loader2 size={10} className="animate-spin" />
+                                                                <span>{activeTaskCountsByProject![project.id]} 生成中</span>
+                                                            </span>
+                                                        )}
                                                         <span className="px-2.5 py-0.5 rounded-full font-medium border border-white/10 bg-white/[0.04] text-zinc-200">
                                                             {project.nodeCount} 节点
                                                         </span>
@@ -1385,6 +1393,12 @@ export const ProjectLauncher: React.FC<ProjectLauncherProps> = ({
                                                         {project.pinned && (
                                                             <span className="px-2 py-0.5 rounded-full bg-[#ff5a1f]/15 text-[#ff5a1f] text-[10px] font-semibold flex items-center gap-1 shrink-0">
                                                                 <Icons.Pin size={10} />置顶
+                                                            </span>
+                                                        )}
+                                                        {(activeTaskCountsByProject?.[project.id] || 0) > 0 && (
+                                                            <span className="px-2 py-0.5 rounded-full bg-lime-500/15 text-lime-300 border border-lime-400/30 text-[10px] font-semibold flex items-center gap-1 shrink-0">
+                                                                <Icons.Loader2 size={10} className="animate-spin" />
+                                                                <span>{activeTaskCountsByProject![project.id]} 生成中</span>
                                                             </span>
                                                         )}
                                                         <h3 className="text-sm font-semibold text-white truncate">

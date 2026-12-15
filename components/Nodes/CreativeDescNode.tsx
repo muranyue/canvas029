@@ -101,7 +101,10 @@ export const CreativeDescNode: React.FC<CreativeDescNodeProps> = ({
                   data-interactive="true"
                   style={{ WebkitUserSelect: 'text', userSelect: 'text' }}
               />
-              <button onClick={triggerGenerate} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); triggerGenerate(); }} className="mt-3 w-full bg-lime-500/10 hover:bg-lime-500/20 text-lime-400 text-xs font-bold py-2 rounded-lg flex items-center justify-center gap-2 border border-lime-500/20 transition-all" data-interactive="true">
+              <div className={`mt-1.5 flex items-center justify-end text-[10px] font-medium tabular-nums select-none ${isDark ? 'text-zinc-500' : 'text-gray-400'}`}>
+                  {promptDraft.length} 字
+              </div>
+              <button onClick={triggerGenerate} onTouchEnd={(e) => { e.preventDefault(); e.stopPropagation(); triggerGenerate(); }} className="mt-2 w-full bg-lime-500/10 hover:bg-lime-500/20 text-lime-400 text-xs font-bold py-2 rounded-lg flex items-center justify-center gap-2 border border-lime-500/20 transition-all" data-interactive="true">
                   {data.isLoading ? <Icons.Loader2 className="animate-spin" size={12}/> : 'Optimize Prompt'}
               </button>
               {data.optimizedPrompt && isSelectedAndStable && showControls && (

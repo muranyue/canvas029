@@ -36,7 +36,11 @@ export const VeoFastHandler = {
             ? (rawImages.length > 1 ? [rawImages[0], rawImages[rawImages.length - 1]] : rawImages.slice(0, 1))
             : rawImages.slice(0, 1);
         const newCfg = { ...cfg, modelId: cfg.modelId || 'veo3.1', endpoint: '/v1/video/create', queryEndpoint: '/v1/video/query' };
-        return await generateVeo3Video(newCfg, prompt, params.aspectRatio, params.duration, images, false, isStartEndMode, true);
+        return await generateVeo3Video(newCfg, prompt, params.aspectRatio, params.duration, images, false, isStartEndMode, true, {
+            onTaskCreated: params.onTaskCreated,
+            signal: params.signal,
+            modelName: params.modelName || 'Veo 3.1 Fast',
+        });
     }
 };
 
@@ -46,7 +50,11 @@ export const VeoProHandler = {
         const isStartEndMode = !!params.isStartEndMode;
         const images = (params.inputImages || []).slice(0, 1);
         const newCfg = { ...cfg, modelId: cfg.modelId || 'veo3.1-pro', endpoint: '/v1/video/create', queryEndpoint: '/v1/video/query' };
-        return await generateVeo3Video(newCfg, prompt, params.aspectRatio, params.duration, images, false, isStartEndMode, false);
+        return await generateVeo3Video(newCfg, prompt, params.aspectRatio, params.duration, images, false, isStartEndMode, false, {
+            onTaskCreated: params.onTaskCreated,
+            signal: params.signal,
+            modelName: params.modelName || 'Veo 3.1 Pro',
+        });
     }
 };
 
@@ -59,14 +67,22 @@ export const VeoOmniFlashHandler = {
             ? (rawImages.length > 1 ? [rawImages[0], rawImages[rawImages.length - 1]] : rawImages.slice(0, 1))
             : rawImages.slice(0, 1);
         const newCfg = { ...cfg, modelId: cfg.modelId || 'omni-flash', endpoint: '/v1/video/create', queryEndpoint: '/v1/video/query' };
-        return await generateVeo3Video(newCfg, prompt, params.aspectRatio, params.duration, images, false, isStartEndMode, true);
+        return await generateVeo3Video(newCfg, prompt, params.aspectRatio, params.duration, images, false, isStartEndMode, true, {
+            onTaskCreated: params.onTaskCreated,
+            signal: params.signal,
+            modelName: params.modelName || 'omni-flash',
+        });
     }
 };
 
 export const HailuoHandler = {
     rules: { resolutions: ['768p', '1080p'], durations: ['6s'], ratios: ['16:9', '9:16', '1:1'], maxInputImages: 2, hasPromptExtend: true },
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
-        return await generateMinimaxVideo(cfg, prompt, params.aspectRatio, params.inputImages, params.isStartEndMode, params.promptOptimize);
+        return await generateMinimaxVideo(cfg, prompt, params.aspectRatio, params.inputImages, params.isStartEndMode, params.promptOptimize, {
+            onTaskCreated: params.onTaskCreated,
+            signal: params.signal,
+            modelName: params.modelName || 'Hailuo 2.3',
+        });
     }
 };
 
@@ -87,7 +103,12 @@ export const MinmaxH3Handler = {
             params.duration,
             mediaInputs,
             !!params.isStartEndMode,
-            !!params.isReferenceMode
+            !!params.isReferenceMode,
+            {
+                onTaskCreated: params.onTaskCreated,
+                signal: params.signal,
+                modelName: params.modelName || 'Minmax H3',
+            }
         );
     }
 };
@@ -95,21 +116,30 @@ export const MinmaxH3Handler = {
 export const KlingO1Handler = {
     rules: { resolutions: ['1080p'], durations: ['5s', '10s'], ratios: ['16:9', '9:16', '1:1'], maxInputImages: 2, hasPromptExtend: true },
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
-        return await generateKlingO1Video(cfg, params.modelName || 'Kling O1 Std', prompt, params.aspectRatio, params.resolution, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize);
+        return await generateKlingO1Video(cfg, params.modelName || 'Kling O1 Std', prompt, params.aspectRatio, params.resolution, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize, {
+            onTaskCreated: params.onTaskCreated,
+            signal: params.signal,
+        });
     }
 };
 
 export const KlingO1StdHandler = {
      ...KlingO1Handler,
      generate: async (cfg: ModelConfig, prompt: string, params: any) => {
-         return await generateKlingO1Video(cfg, 'Kling O1 Std', prompt, params.aspectRatio, params.resolution, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize);
+         return await generateKlingO1Video(cfg, 'Kling O1 Std', prompt, params.aspectRatio, params.resolution, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize, {
+             onTaskCreated: params.onTaskCreated,
+             signal: params.signal,
+         });
      }
 };
 
 export const KlingO1ProHandler = {
      ...KlingO1Handler,
      generate: async (cfg: ModelConfig, prompt: string, params: any) => {
-         return await generateKlingO1Video(cfg, 'Kling O1 Pro', prompt, params.aspectRatio, params.resolution, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize);
+         return await generateKlingO1Video(cfg, 'Kling O1 Pro', prompt, params.aspectRatio, params.resolution, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize, {
+             onTaskCreated: params.onTaskCreated,
+             signal: params.signal,
+         });
      }
 };
 
@@ -117,35 +147,50 @@ export const KlingStandardHandler = {
     rules: { resolutions: ['720p', '1080p'], durations: ['5s', '10s'], ratios: ['16:9', '9:16'], maxInputImages: 2, hasPromptExtend: true },
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
          // Fallback default
-         return await generateKlingStandardVideo(cfg, 'Kling 2.5 Std', prompt, params.aspectRatio, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize);
+         return await generateKlingStandardVideo(cfg, params.modelName || 'Kling 2.5 Std', prompt, params.aspectRatio, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize, {
+             onTaskCreated: params.onTaskCreated,
+             signal: params.signal,
+         });
     }
 };
 
 export const Kling25StdHandler = {
     ...KlingStandardHandler,
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
-        return await generateKlingStandardVideo(cfg, 'Kling 2.5 Std', prompt, params.aspectRatio, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize);
+        return await generateKlingStandardVideo(cfg, 'Kling 2.5 Std', prompt, params.aspectRatio, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize, {
+            onTaskCreated: params.onTaskCreated,
+            signal: params.signal,
+        });
     }
 };
 
 export const Kling25ProHandler = {
     ...KlingStandardHandler,
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
-        return await generateKlingStandardVideo(cfg, 'Kling 2.5 Pro', prompt, params.aspectRatio, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize);
+        return await generateKlingStandardVideo(cfg, 'Kling 2.5 Pro', prompt, params.aspectRatio, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize, {
+            onTaskCreated: params.onTaskCreated,
+            signal: params.signal,
+        });
     }
 };
 
 export const Kling26ProNSHandler = {
     ...KlingStandardHandler,
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
-        return await generateKlingStandardVideo(cfg, 'Kling 2.6 ProNS', prompt, params.aspectRatio, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize);
+        return await generateKlingStandardVideo(cfg, 'Kling 2.6 ProNS', prompt, params.aspectRatio, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize, {
+            onTaskCreated: params.onTaskCreated,
+            signal: params.signal,
+        });
     }
 };
 
 export const Kling26ProYSHandler = {
     ...KlingStandardHandler,
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
-        return await generateKlingStandardVideo(cfg, 'Kling 2.6 ProYS', prompt, params.aspectRatio, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize);
+        return await generateKlingStandardVideo(cfg, 'Kling 2.6 ProYS', prompt, params.aspectRatio, params.duration, params.inputImages, params.isStartEndMode, params.promptOptimize, {
+            onTaskCreated: params.onTaskCreated,
+            signal: params.signal,
+        });
     }
 };
 
@@ -153,14 +198,22 @@ export const Kling26ProYSHandler = {
 export const SeedanceHandler = {
     rules: { resolutions: ['480p', '720p', '1080p'], durations: ['5s', '7s', '10s'], ratios: EXTENDED_RATIOS, maxInputImages: 2 },
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
-        return await generateSeedanceVideo(cfg, prompt, params.aspectRatio, params.resolution, params.duration, params.inputImages, params.isStartEndMode);
+        return await generateSeedanceVideo(cfg, prompt, params.aspectRatio, params.resolution, params.duration, params.inputImages, params.isStartEndMode, {
+            onTaskCreated: params.onTaskCreated,
+            signal: params.signal,
+            modelName: params.modelName || 'Jmeng 3.5',
+        });
     }
 };
 
 export const WanHandler = {
     rules: { resolutions: ['720p', '1080p'], durations: ['5s', '10s'], ratios: BASE_RATIOS, maxInputImages: 1 },
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
-        return await generateAlibailianVideo(cfg, prompt, params.resolution, params.duration, params.inputImages);
+        return await generateAlibailianVideo(cfg, prompt, params.resolution, params.duration, params.inputImages, {
+            onTaskCreated: params.onTaskCreated,
+            signal: params.signal,
+            modelName: params.modelName || 'Wan2.6',
+        });
     }
 };
 
@@ -186,7 +239,12 @@ export const HappyWanHandler = {
             params.resolution,
             params.duration,
             mediaInputs,
-            !!params.isStartEndMode
+            !!params.isStartEndMode,
+            {
+                onTaskCreated: params.onTaskCreated,
+                signal: params.signal,
+                modelName: params.modelName || 'HappyWan',
+            }
         );
     }
 };
@@ -210,7 +268,12 @@ export const HappyWanPrimeHandler = {
             params.aspectRatio,
             params.resolution,
             params.duration,
-            mediaInputs
+            mediaInputs,
+            {
+                onTaskCreated: params.onTaskCreated,
+                signal: params.signal,
+                modelName: params.modelName || 'HappyWan Prime',
+            }
         );
     }
 };
@@ -218,7 +281,11 @@ export const HappyWanPrimeHandler = {
 export const Grok3Handler = {
     rules: { resolutions: ['720p', '1080p'], durations: ['6s', '10s'], ratios: ['1:1', '3:2', '2:3'], maxInputImages: 8 },
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
-        return await generateGrokVideo(cfg, prompt, params.aspectRatio, params.size || params.resolution, params.duration, params.inputImages);
+        return await generateGrokVideo(cfg, prompt, params.aspectRatio, params.size || params.resolution, params.duration, params.inputImages, {
+            onTaskCreated: params.onTaskCreated,
+            signal: params.signal,
+            modelName: params.modelName || 'Grok video 3',
+        });
     }
 };
 
@@ -234,7 +301,12 @@ export const ViduHandler = {
             params.inputImages,
             params.isStartEndMode,
             params.isReferenceMode,
-            params.promptOptimize
+            params.promptOptimize,
+            {
+                onTaskCreated: params.onTaskCreated,
+                signal: params.signal,
+                modelName: params.modelName || 'Vidu Q3',
+            }
         );
     }
 };
@@ -270,7 +342,12 @@ export const SD20Handler = {
             params.aspectRatio,
             params.resolution,
             params.duration,
-            mediaInputs
+            mediaInputs,
+            {
+                onTaskCreated: params.onTaskCreated,
+                signal: params.signal,
+                modelName: params.modelName || 'SD 2.0',
+            }
         );
     }
 };
@@ -295,7 +372,12 @@ export const SD20FastHandler = {
             params.resolution,
             params.duration,
             mediaInputs,
-            !!params.isStartEndMode
+            !!params.isStartEndMode,
+            {
+                onTaskCreated: params.onTaskCreated,
+                signal: params.signal,
+                modelName: params.modelName || 'SD 2.0 Fast',
+            }
         );
     }
 };
@@ -322,7 +404,12 @@ export const SD25Handler = {
             params.resolution,
             params.duration,
             mediaInputs,
-            !!params.isStartEndMode
+            !!params.isStartEndMode,
+            {
+                onTaskCreated: params.onTaskCreated,
+                signal: params.signal,
+                modelName: params.modelName || 'SD 2.5',
+            }
         );
     }
 };
@@ -346,7 +433,12 @@ export const SD25FastHandler = {
             params.aspectRatio,
             params.resolution,
             params.duration,
-            mediaInputs
+            mediaInputs,
+            {
+                onTaskCreated: params.onTaskCreated,
+                signal: params.signal,
+                modelName: params.modelName || 'SD 2.5 Fast',
+            }
         );
     }
 };

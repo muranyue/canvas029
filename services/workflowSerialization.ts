@@ -74,8 +74,10 @@ export const createWorkflowMediaSerializer = (nodes: NodeData[], deletedNodes: N
 
     const serializeNode = (node: NodeData): Record<string, unknown> => {
         const serialized: Record<string, unknown> = { ...node };
-        // File objects cannot be restored from JSON; keep filename metadata only.
+        // File objects and transient background poll state cannot be exported safely.
         delete serialized.audioFile;
+        delete serialized.pendingTask;
+        serialized.isLoading = false;
 
         for (const field of WORKFLOW_MEDIA_FIELDS) {
             const value = node[field as keyof NodeData];
@@ -109,6 +111,8 @@ export const restoreWorkflowMedia = (items: unknown, media: unknown): NodeData[]
     return items.map((rawItem) => {
         if (!rawItem || typeof rawItem !== 'object') return rawItem as NodeData;
         const node = { ...(rawItem as Record<string, unknown>) };
+        delete node.pendingTask;
+        node.isLoading = false;
         for (const field of WORKFLOW_MEDIA_FIELDS) {
             const value = node[field];
             if (isWorkflowMediaRef(value)) node[field] = resolve(value);

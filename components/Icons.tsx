@@ -8,7 +8,8 @@ import {
   BookOpen, ArrowRightLeft, ArrowUp, Scan, User, Clapperboard, Play, Pause, Sparkles,
   Sun, Moon, Globe, Cpu, Zap, LayoutGrid, Search, Map, Music2, AudioLines, Eye,
   Home, ArrowLeft, Pin, PinOff, MoreHorizontal, Pencil, List, ArrowUpDown,
-  FolderPlus, AlertTriangle, CheckCircle2, ExternalLink, Terminal, RefreshCw
+  FolderPlus, AlertTriangle, CheckCircle2, ExternalLink, Terminal, RefreshCw,
+  Aperture, Volume2, VolumeX, SkipBack, SkipForward, SplitSquareHorizontal, RotateCcw
 } from 'lucide-react';
 
 export const Icons = {
@@ -19,5 +20,6 @@ export const Icons = {
   BookOpen, ArrowRightLeft, ArrowUp, Scan, User, Clapperboard, Play, Pause, Sparkles,
   Sun, Moon, Globe, Cpu, Zap, LayoutGrid, Search, Map, Music2, AudioLines, Eye,
   Home, ArrowLeft, Pin, PinOff, MoreHorizontal, Pencil, List, ArrowUpDown,
-  FolderPlus, AlertTriangle, CheckCircle2, ExternalLink, Terminal, RefreshCw
+  FolderPlus, AlertTriangle, CheckCircle2, ExternalLink, Terminal, RefreshCw,
+  Aperture, Volume2, VolumeX, SkipBack, SkipForward, SplitSquareHorizontal, RotateCcw
 };

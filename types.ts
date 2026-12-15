@@ -19,6 +19,35 @@ export interface NodeInputMedia {
   audioUrlExpiresAt?: number;
 }
 
+export type PendingTaskProvider =
+  | 'happywan'
+  | 'sd25'
+  | 'veo3'
+  | 'grok'
+  | 'minmax_h3'
+  | 'minimax'
+  | 'kling'
+  | 'vidu'
+  | 'seedance'
+  | 'alibailian'
+  | 'generic_video'
+  | 'banana_edit';
+
+export interface PendingGenerationTask {
+  taskId: string;
+  provider: PendingTaskProvider;
+  kind: 'VIDEO' | 'IMAGE';
+  modelName: string;
+  modelId?: string;
+  label?: string;
+  baseUrl: string;
+  queryUrl: string;
+  downloadUrl?: string;
+  downloadEndpoint?: string;
+  createdAt: number;
+  maxDurationMs?: number;
+}
+
 export interface NodeData {
   id: string;
   type: NodeType;
@@ -44,6 +73,7 @@ export interface NodeData {
   outputArtifacts?: string[]; // Display history/Batch results
   outputOriginalArtifacts?: string[]; // Original history/Batch results
   isLoading?: boolean;
+  pendingTask?: PendingGenerationTask;
   isStackOpen?: boolean; // UI State for expanded gallery
   
   // Configs

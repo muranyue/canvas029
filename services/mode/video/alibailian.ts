@@ -1,15 +1,52 @@
 
-import { ModelConfig } from "../types";
+import type { PendingGenerationTask } from "../../../types";
+import { ModelConfig, type OnTaskCreatedCallback, type PollTaskOptions } from "../types";
 import { fetchThirdParty, constructUrl } from "../network";
+import { isAbortError, sleepWithAbort, throwIfAborted } from "../taskUtils";
+
+export const pollAlibailianTask = async (
+    config: ModelConfig,
+    task: PendingGenerationTask,
+    options?: PollTaskOptions
+): Promise<string> => {
+    const signal = options?.signal;
+    const pollUrl = task.queryUrl;
+
+    let attempts = 0;
+    while (attempts < 120) {
+        throwIfAborted(signal);
+        await sleepWithAbort(attempts === 0 && options?.immediateFirstPoll ? 400 : 5000, signal);
+
+        try {
+            const check = await fetchThirdParty(pollUrl, 'GET', null, config, { timeout: 10000 });
+            throwIfAborted(signal);
+            const status = (check.output?.task_status || check.status || '').toUpperCase();
+
+            if (status === 'SUCCEEDED') {
+                if (check.output?.video_url) return check.output.video_url;
+                throw new Error("Alibailian task succeeded but no video_url found.");
+            } else if (status === 'FAILED') {
+                throw new Error(`Alibailian failed: ${check.output?.message || check.message || 'Unknown error'}`);
+            }
+        } catch (e: any) {
+            if (isAbortError(e)) throw e;
+            if (attempts > 110) throw e;
+        }
+        attempts++;
+    }
+    throw new Error("Alibailian generation timed out");
+};
 
 export const generateAlibailianVideo = async (
     config: ModelConfig,
     prompt: string,
     resolution: string,
     duration: string,
-    inputImages: string[]
+    inputImages: string[],
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal; modelName?: string }
 ): Promise<string> => {
-    const targetUrl = constructUrl(config.baseUrl, config.endpoint);
+    const baseUrl = config.baseUrl || '';
+    const targetUrl = constructUrl(baseUrl, config.endpoint);
     
     // Resolution: 720p -> 720P
     const resParam = (resolution || '720p').toUpperCase();
@@ -40,28 +77,22 @@ export const generateAlibailianVideo = async (
     if (!taskId) throw new Error(`No Task ID returned from Alibailian: ${JSON.stringify(res)}`);
 
     const queryEndpoint = config.queryEndpoint || '/alibailian/api/v1/tasks/{id}';
-    const pollUrlTemplate = constructUrl(config.baseUrl, queryEndpoint);
+    const pollUrlTemplate = constructUrl(baseUrl, queryEndpoint);
+    const pollUrl = pollUrlTemplate.replace('{id}', encodeURIComponent(String(taskId))).replace('{task_id}', encodeURIComponent(String(taskId)));
 
-    let attempts = 0;
-    while (attempts < 120) {
-        await new Promise(r => setTimeout(r, 5000));
-        
-        const pollUrl = pollUrlTemplate.replace('{id}', taskId).replace('{task_id}', taskId);
-        
-        try {
-            const check = await fetchThirdParty(pollUrl, 'GET', null, config, { timeout: 10000 });
-            const status = (check.output?.task_status || check.status || '').toUpperCase();
+    const pendingTask: PendingGenerationTask = {
+        taskId: String(taskId),
+        provider: 'alibailian',
+        kind: 'VIDEO',
+        modelName: options?.modelName || 'Wan2.6',
+        modelId: config.modelId,
+        label: 'Alibailian',
+        baseUrl,
+        queryUrl: pollUrl,
+        createdAt: Date.now(),
+        maxDurationMs: 120 * 5000,
+    };
+    options?.onTaskCreated?.(pendingTask);
 
-            if (status === 'SUCCEEDED') {
-                if (check.output?.video_url) return check.output.video_url;
-                throw new Error("Alibailian task succeeded but no video_url found.");
-            } else if (status === 'FAILED') {
-                throw new Error(`Alibailian failed: ${check.output?.message || check.message || 'Unknown error'}`);
-            }
-        } catch (e: any) {
-            if (attempts > 110) throw e;
-        }
-        attempts++;
-    }
-    throw new Error("Alibailian generation timed out");
+    return await pollAlibailianTask(config, pendingTask, { signal: options?.signal });
 }

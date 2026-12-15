@@ -579,3 +579,21 @@
     width: 0;
     height: 0;
 }
+
+@keyframes connectionBreathDark {
+    0%, 100% { opacity: 0.56; }
+    50% { opacity: 0.98; }
+}
+
+@keyframes connectionBreathLight {
+    0%, 100% { opacity: 0.50; }
+    50% { opacity: 0.98; }
+}
+
+.connection-breath-dark {
+    animation: connectionBreathDark 2.2s ease-in-out infinite;
+}
+
+.connection-breath-light {
+    animation: connectionBreathLight 2.2s ease-in-out infinite;
+}

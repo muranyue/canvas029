@@ -1,4 +1,5 @@
 import { CanvasTransform, Connection, NodeData, NodeType, ProjectMeta } from '../types';
+import { isPendingTaskResumable } from './mode/taskPoller';
 import { downloadWorkflowSnapshot, parseWorkflowFileContent } from './workflowSerialization';
 
 export interface PersistedCanvasSnapshot {
@@ -109,7 +110,11 @@ export const buildMediaMap = (...nodeLists: NodeData[][]): Record<string, NodeMe
 
 export const normalizeNodesForLoad = (nodes: NodeData[]): NodeData[] => {
     return nodes.map((node) => {
-        const updates: Partial<NodeData> = { isLoading: false };
+        const resumablePendingTask = isPendingTaskResumable(node.pendingTask) ? node.pendingTask : undefined;
+        const updates: Partial<NodeData> = {
+            isLoading: Boolean(resumablePendingTask),
+            pendingTask: resumablePendingTask,
+        };
         const hadBlobImageSrc = isBlobUrl(node.imageSrc);
         const hadBlobOriginalImageSrc = isBlobUrl(node.originalImageSrc);
         const hadBlobVideoSrc = isBlobUrl(node.videoSrc);
@@ -662,7 +667,39 @@ export const loadProjectsIndex = async (): Promise<ProjectMeta[]> => {
     return migrationInFlight;
 };
 
-export const saveProjectSnapshot = async (
+const projectStorageQueues = new Map<string, Promise<void>>();
+let projectsIndexQueue: Promise<void> = Promise.resolve();
+
+export const enqueueProjectStorageTask = async <T,>(
+    projectId: string,
+    work: () => Promise<T>,
+): Promise<T> => {
+    const prev = projectStorageQueues.get(projectId) || Promise.resolve();
+    const runPromise = prev.catch(() => undefined).then(() => work());
+    const settledQueue = runPromise.then(
+        () => undefined,
+        () => undefined,
+    );
+    projectStorageQueues.set(projectId, settledQueue);
+    try {
+        return await runPromise;
+    } finally {
+        if (projectStorageQueues.get(projectId) === settledQueue) {
+            projectStorageQueues.delete(projectId);
+        }
+    }
+};
+
+const enqueueProjectsIndexTask = async <T,>(work: () => Promise<T>): Promise<T> => {
+    const runPromise = projectsIndexQueue.catch(() => undefined).then(() => work());
+    projectsIndexQueue = runPromise.then(
+        () => undefined,
+        () => undefined,
+    );
+    return await runPromise;
+};
+
+const writeProjectSnapshotUnlocked = async (
     projectId: string,
     snapshot: PersistedCanvasSnapshot,
     media: Record<string, NodeMedia> | null,
@@ -702,7 +739,29 @@ export const saveProjectSnapshot = async (
     }
 };
 
-export const loadProjectSnapshot = async (projectId: string): Promise<PersistedCanvasSnapshot | null> => {
+export const saveProjectSnapshot = async (
+    projectId: string,
+    snapshot: PersistedCanvasSnapshot,
+    media: Record<string, NodeMedia> | null,
+): Promise<void> => {
+    await enqueueProjectStorageTask(projectId, () => writeProjectSnapshotUnlocked(projectId, snapshot, media));
+};
+
+export const loadProjectGraphOnly = async (projectId: string): Promise<PersistedCanvasSnapshot | null> => {
+    const db = await getCanvasDb();
+    if (db) {
+        const graph = await idbGet<PersistedCanvasSnapshot>(getProjectGraphKey(projectId));
+        if (graph && typeof graph === 'object') {
+            return graph;
+        }
+        return null;
+    }
+
+    const fallback = loadState<PersistedCanvasSnapshot | null>(getProjectFallbackKey(projectId), null);
+    return fallback && typeof fallback === 'object' ? fallback : null;
+};
+
+const readProjectSnapshotUnlocked = async (projectId: string): Promise<PersistedCanvasSnapshot | null> => {
     const db = await getCanvasDb();
     if (db) {
         const result = await new Promise<PersistedCanvasSnapshot | null>((resolve, reject) => {
@@ -733,6 +792,52 @@ export const loadProjectSnapshot = async (projectId: string): Promise<PersistedC
 
     const fallback = loadState<PersistedCanvasSnapshot | null>(getProjectFallbackKey(projectId), null);
     return fallback && typeof fallback === 'object' ? fallback : null;
+};
+
+export const loadProjectSnapshot = async (projectId: string): Promise<PersistedCanvasSnapshot | null> => {
+    return await readProjectSnapshotUnlocked(projectId);
+};
+
+export const patchStoredProjectNode = async (
+    projectId: string,
+    nodeId: string,
+    updater: (node: NodeData) => NodeData | null,
+): Promise<{ applied: boolean; updatedMeta: ProjectMeta | null }> => {
+    return await enqueueProjectStorageTask(projectId, async () => {
+        const snapshot = await readProjectSnapshotUnlocked(projectId);
+        if (!snapshot || !Array.isArray(snapshot.nodes)) {
+            return { applied: false, updatedMeta: null };
+        }
+
+        let targetFound = false;
+        let changed = false;
+        const nextNodes = snapshot.nodes.map((node) => {
+            if (node.id !== nodeId) return node;
+            targetFound = true;
+            const next = updater(node);
+            if (!next || next === node) return node;
+            changed = true;
+            return next;
+        });
+
+        if (!targetFound || !changed) {
+            return { applied: false, updatedMeta: null };
+        }
+
+        const prevMediaMap = buildMediaMap(snapshot.nodes, snapshot.deletedNodes || []);
+        const nextMediaMap = buildMediaMap(nextNodes, snapshot.deletedNodes || []);
+        const mediaChanged = !isSameMediaMap(prevMediaMap, nextMediaMap);
+        const nextUpdatedAt = Date.now();
+        const nextSnapshot: PersistedCanvasSnapshot = {
+            ...snapshot,
+            nodes: nextNodes,
+            updatedAt: nextUpdatedAt,
+        };
+
+        await writeProjectSnapshotUnlocked(projectId, nextSnapshot, mediaChanged ? nextMediaMap : null);
+        const updatedMeta = await syncProjectMetaFromSnapshot(projectId, nextNodes, mediaChanged, nextUpdatedAt);
+        return { applied: true, updatedMeta };
+    });
 };
 
 export const createProject = async (input: {
@@ -873,31 +978,33 @@ export const syncProjectMetaFromSnapshot = async (
     mediaChanged: boolean,
     updatedAt: number,
 ): Promise<ProjectMeta | null> => {
-    const current = await loadProjectsIndex();
-    const target = current.find((p) => p.id === projectId);
-    if (!target) return null;
+    return await enqueueProjectsIndexTask(async () => {
+        const current = await loadProjectsIndex();
+        const target = current.find((p) => p.id === projectId);
+        if (!target) return null;
 
-    const stats = computeProjectStats(nodes);
-    const hasAnyMedia = stats.imageCount > 0 || stats.videoCount > 0;
-    const preserveCustomCover = !!target.coverCustom && !!target.coverThumb;
-    let coverUpdate: { coverThumb?: string; coverType?: 'image' | 'video' } | null = null;
+        const stats = computeProjectStats(nodes);
+        const hasAnyMedia = stats.imageCount > 0 || stats.videoCount > 0;
+        const preserveCustomCover = !!target.coverCustom && !!target.coverThumb;
+        let coverUpdate: { coverThumb?: string; coverType?: 'image' | 'video' } | null = null;
 
-    if (!preserveCustomCover && (mediaChanged || (!target.coverThumb && hasAnyMedia))) {
-        coverUpdate = await extractProjectCover(nodes);
-    }
+        if (!preserveCustomCover && (mediaChanged || (!target.coverThumb && hasAnyMedia))) {
+            coverUpdate = await extractProjectCover(nodes);
+        }
 
-    const updatedMeta: ProjectMeta = {
-        ...target,
-        ...stats,
-        updatedAt,
-        ...(coverUpdate !== null
-            ? { coverThumb: coverUpdate.coverThumb, coverType: coverUpdate.coverType }
-            : {}),
-    };
+        const updatedMeta: ProjectMeta = {
+            ...target,
+            ...stats,
+            updatedAt,
+            ...(coverUpdate !== null
+                ? { coverThumb: coverUpdate.coverThumb, coverType: coverUpdate.coverType }
+                : {}),
+        };
 
-    const nextList = current.map((p) => (p.id === projectId ? updatedMeta : p));
-    await saveProjectsIndex(nextList);
-    return updatedMeta;
+        const nextList = current.map((p) => (p.id === projectId ? updatedMeta : p));
+        await saveProjectsIndex(nextList);
+        return updatedMeta;
+    });
 };
 
 export const listProjectCanvasMedia = async (projectId: string): Promise<ProjectCoverCandidate[]> => {

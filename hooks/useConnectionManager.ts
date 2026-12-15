@@ -24,7 +24,7 @@ const getPrimaryConnectedMedia = (node: NodeData): InputEntry | null => {
     }
     const src = node.audioSrc || node.videoSrc || node.originalImageSrc || node.imageSrc;
     if (!src) return null;
-    return { src, isVideo: !!node.videoSrc, isAudio: !!node.audioSrc, title };
+    return { src, isVideo: !!node.videoSrc, isAudio: !!node.audioSrc, title, sourceNodeId: node.id };
 };
 
 export const canConnectNodes = (source: NodeData | undefined, target: NodeData | undefined): boolean => {

@@ -16,13 +16,16 @@
 
 ---
 
-## 2. 查看状态与模型
+## 2. 查看状态、模型、实时查价与余额
 
 ```powershell
 npm run cli -- status
 npm run cli -- state
 npm run cli -- models --category IMAGE
 npm run cli -- models --category VIDEO
+npm run cli -- price --model HappyWan --resolution 720p --duration 8s
+npm run cli -- price --list --capability video
+npm run cli -- balance
 ```
 
 ---

@@ -1,8 +1,8 @@
 
 import { VideoModelRules, VideoConstraints } from "../types";
 import { getModelConfig } from "../config";
-import { SD20_HY_MODEL_ID, SD25_AZ_MODEL_ID, SD25_FALLBACK_MODEL_ID, SD25_MF_MODEL_ID } from "./sd25";
-import { HAPPYWAN_MO_MODEL_ID } from "./happywan";
+import { SD20_HY_MODEL_ID, SD25_AZ_MODEL_ID, SD25_FALLBACK_MODEL_ID, SD25_MF_MODEL_ID, SD25_TR_MODEL_ID } from "./sd25";
+import { HAPPYWAN_MO_MODEL_ID, resolveHappyWanEffectiveModelId } from "./happywan";
 
 export const videoModels = ['Veo 3.1 Fast', 'Veo 3.1 Pro', 'omni-flash', 'Hailuo 2.0', 'Hailuo 2.3', 'Minmax H3', 'Kling O1 Std', 'Kling O1 Pro', 'Jmeng 3.5', 'Kling 2.6 ProNS', 'Kling 2.6 ProYS', 'Kling 2.5 Std', 'Kling 2.5 Pro', 'Wan2.6', 'Wan2.5', 'HappyWan', 'HappyWan Prime', 'Doubao Video', 'Grok video 3', 'Vidu Q2 Pro', 'Vidu Q2 Turbo', 'Vidu Q3', 'Vidu Q3 Pro', 'Vidu Q3 Turbo', 'SD 2.0 Fast', 'SD 2.0', 'SD 2.5', 'SD 2.5 Fast'];
 export const videoDurations = ['1s', '2s', '3s', '4s', '5s', '6s', '7s', '8s', '9s', '10s', '11s', '12s', '13s', '14s', '15s', '16s', '25s'];
@@ -19,7 +19,9 @@ export const getVideoConstraints = (modelName: string, resolution: string | unde
     const isKlingStd = modelName.includes('Kling 2.');
     const isGrok = modelName === 'Grok Video' || modelName === 'Grok video 3';
     const isHappyWan = modelName === 'HappyWan';
-    const isHappyWanMo = isHappyWan && String(getModelConfig('HappyWan').modelId || '').trim() === HAPPYWAN_MO_MODEL_ID;
+    const isHappyWanMo =
+        isHappyWan &&
+        resolveHappyWanEffectiveModelId(getModelConfig('HappyWan').modelId, duration) === HAPPYWAN_MO_MODEL_ID;
     const isHappyWanPrime = modelName === 'HappyWan Prime';
     const isWan = !isHappyWan && !isHappyWanPrime && modelName.includes('Wan');
     const isVidu = modelName.startsWith('Vidu');
@@ -33,6 +35,7 @@ export const getVideoConstraints = (modelName: string, resolution: string | unde
     const isSD25Fallback = isSD25 && sd25ModelId === SD25_FALLBACK_MODEL_ID;
     const isSD25Az = isSD25 && sd25ModelId === SD25_AZ_MODEL_ID;
     const isSD25Mf = isSD25 && sd25ModelId === SD25_MF_MODEL_ID;
+    const isSD25Tr = isSD25 && sd25ModelId === SD25_TR_MODEL_ID;
     const isSD25Fast = modelName === 'SD 2.5 Fast';
 
     let resOptions = ['480p', '720p', '1080p'];
@@ -154,6 +157,11 @@ export const getVideoConstraints = (modelName: string, resolution: string | unde
         disabledRes = ['480p', '1080p'];
         disabledRatios = [];
         disabledDurations = [];
+    } else if (isSD25Tr) {
+        resOptions = ['720p'];
+        disabledRes = ['480p', '1080p'];
+        disabledRatios = [];
+        disabledDurations = ['4s'];
     } else if (isSD25) {
         resOptions = ['480p', '720p', '1080p'];
         disabledRes = [];
@@ -178,7 +186,9 @@ export const getAutoCorrectedVideoSettings = (modelName: string, resolution: str
     const isKlingStd = modelName.includes('Kling 2.');
     const isGrok = modelName === 'Grok Video' || modelName === 'Grok video 3';
     const isHappyWan = modelName === 'HappyWan';
-    const isHappyWanMo = isHappyWan && String(getModelConfig('HappyWan').modelId || '').trim() === HAPPYWAN_MO_MODEL_ID;
+    const isHappyWanMo =
+        isHappyWan &&
+        resolveHappyWanEffectiveModelId(getModelConfig('HappyWan').modelId, duration) === HAPPYWAN_MO_MODEL_ID;
     const isHappyWanPrime = modelName === 'HappyWan Prime';
     const isWan = !isHappyWan && !isHappyWanPrime && modelName.includes('Wan');
     const isVidu = modelName.startsWith('Vidu');
@@ -192,6 +202,7 @@ export const getAutoCorrectedVideoSettings = (modelName: string, resolution: str
     const isSD25Fallback = isSD25 && sd25ModelId === SD25_FALLBACK_MODEL_ID;
     const isSD25Az = isSD25 && sd25ModelId === SD25_AZ_MODEL_ID;
     const isSD25Mf = isSD25 && sd25ModelId === SD25_MF_MODEL_ID;
+    const isSD25Tr = isSD25 && sd25ModelId === SD25_TR_MODEL_ID;
     const isSD25Fast = modelName === 'SD 2.5 Fast';
     
     let updates: { resolution?: string, duration?: string, aspectRatio?: string } = {};
@@ -263,6 +274,12 @@ export const getAutoCorrectedVideoSettings = (modelName: string, resolution: str
     } else if (isSD25Az) {
         if (resolution !== '720p') updates.resolution = '720p';
         if (!SD25_DURATIONS.includes(duration || '')) updates.duration = '5s';
+    } else if (isSD25Tr) {
+        if (resolution !== '720p') updates.resolution = '720p';
+        const allowedTrDurations = SD25_DURATIONS.filter(d => d !== '4s');
+        if (!allowedTrDurations.includes(duration || '')) {
+            updates.duration = duration === '4s' ? '5s' : '30s';
+        }
     } else if (isSD25Mf) {
         if (!['480p', '720p', '1080p'].includes(resolution || '')) updates.resolution = '480p';
         if (!SD25_DURATIONS.includes(duration || '')) updates.duration = '4s';

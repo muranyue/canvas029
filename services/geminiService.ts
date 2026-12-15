@@ -1,6 +1,6 @@
 
 import { MODEL_REGISTRY, getModelConfig, saveModelConfig, registerCustomModel } from "./mode/config";
-import type { ModelConfig } from "./mode/types";
+import type { ModelConfig, OnTaskCreatedCallback } from "./mode/types";
 import { IMAGE_HANDLERS, BananaHandler, Flux2Handler } from "./mode/image/configurations";
 import { VIDEO_HANDLERS, KlingStandardHandler } from "./mode/video/configurations";
 import { constructUrl, fetchThirdParty } from "./mode/network";
@@ -33,7 +33,8 @@ export const generateImage = async (
     count: number = 1,
     inputImages: string[] = [],
     promptOptimize: boolean = false,
-    quality?: string
+    quality?: string,
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal }
 ): Promise<string[]> => {
   let handler = IMAGE_HANDLERS[modelName];
   
@@ -51,7 +52,17 @@ export const generateImage = async (
   const config = getModelConfig(modelName);
   
   try {
-      const result = await handler.generate(config, prompt, { aspectRatio, resolution, inputImages, count, promptOptimize, quality });
+      const result = await handler.generate(config, prompt, {
+          aspectRatio,
+          resolution,
+          inputImages,
+          count,
+          promptOptimize,
+          quality,
+          modelName,
+          onTaskCreated: options?.onTaskCreated,
+          signal: options?.signal,
+      });
       return Array.isArray(result) ? result : [result];
   } catch (e) {
     console.error(`Error generating image with ${modelName}`, e);
@@ -71,7 +82,8 @@ export const generateVideo = async (
     count: number = 1,
     promptOptimize: boolean = false,
     isStartEndMode: boolean = false,
-    isReferenceMode: boolean = false
+    isReferenceMode: boolean = false,
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal }
 ): Promise<string[]> => {
     let handler = VIDEO_HANDLERS[modelName];
     
@@ -89,7 +101,19 @@ export const generateVideo = async (
     
     try {
         const result = await handler.generate(config, prompt, { 
-            aspectRatio, resolution, size, duration, inputImages, inputMedia, isStartEndMode, isReferenceMode, count, promptOptimize 
+            aspectRatio,
+            resolution,
+            size,
+            duration,
+            inputImages,
+            inputMedia,
+            isStartEndMode,
+            isReferenceMode,
+            count,
+            promptOptimize,
+            modelName,
+            onTaskCreated: options?.onTaskCreated,
+            signal: options?.signal,
         });
         return Array.isArray(result) ? result : [result];
     } catch (e) {

@@ -31,6 +31,7 @@ interface UseKeyboardShortcutsProps {
     handleGroupSelection: () => void;
     bulkConnectSourceIds: Set<string> | null;
     setBulkConnectSourceIds: React.Dispatch<React.SetStateAction<Set<string> | null>>;
+    isModalOpen?: boolean;
 }
 
 export const useKeyboardShortcuts = ({
@@ -63,6 +64,7 @@ export const useKeyboardShortcuts = ({
     handleGroupSelection,
     bulkConnectSourceIds,
     setBulkConnectSourceIds,
+    isModalOpen = false,
 }: UseKeyboardShortcutsProps) => {
     const spacePressed = useRef(false);
     const spaceKeyDownAtRef = useRef(0);
@@ -99,6 +101,7 @@ export const useKeyboardShortcuts = ({
         };
 
         const handleKeyDown = (e: KeyboardEvent) => {
+            if (isModalOpen) return;
             const target = e.target as HTMLElement;
             const isInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
             
@@ -156,6 +159,10 @@ export const useKeyboardShortcuts = ({
         };
 
         const handleKeyUp = (e: KeyboardEvent) => {
+            if (isModalOpen) {
+                spacePressed.current = false;
+                return;
+            }
             const target = e.target as HTMLElement;
             const isInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
 
@@ -202,7 +209,7 @@ export const useKeyboardShortcuts = ({
         setNodes, setConnections, setSelectedNodeIds, setSelectedConnectionId,
         setDeletedNodes, setPreviewMedia, setContextMenu, setQuickAddMenu,
         setShowNewWorkflowDialog, setIsSettingsOpen, setShowColorPicker,
-        bulkConnectSourceIds, setBulkConnectSourceIds
+        bulkConnectSourceIds, setBulkConnectSourceIds, isModalOpen
     ]);
 
     return { spacePressed };

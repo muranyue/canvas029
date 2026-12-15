@@ -1,5 +1,7 @@
-import { ModelConfig } from "../types";
+import type { PendingGenerationTask } from "../../../types";
+import { ModelConfig, type OnTaskCreatedCallback, type PollTaskOptions } from "../types";
 import { fetchThirdParty, constructUrl } from "../network";
+import { isAbortError, sleepWithAbort, throwIfAborted } from "../taskUtils";
 
 const VIDU_RESULT_QUERY_ENDPOINT = "/ent/v2/tasks/{id}/creations";
 
@@ -25,6 +27,80 @@ const extractSubjectNamesFromPrompt = (prompt: string): string[] => {
     return unique.slice(0, 7);
 };
 
+export const pollViduTask = async (
+    config: ModelConfig,
+    task: PendingGenerationTask,
+    options?: PollTaskOptions
+): Promise<string> => {
+    const signal = options?.signal;
+    const pollUrl = task.queryUrl;
+    const isLegacy = task.label === "ViduLegacy";
+    const maxAttempts = isLegacy ? 120 : 180;
+
+    let attempts = 0;
+    while (attempts < maxAttempts) {
+        throwIfAborted(signal);
+        await sleepWithAbort(attempts === 0 && options?.immediateFirstPoll ? 400 : 5000, signal);
+
+        try {
+            if (isLegacy) {
+                const check = await fetchThirdParty(pollUrl, "GET", null, config, { timeout: 10000 });
+                throwIfAborted(signal);
+
+                if (check.Response && check.Response.Error) {
+                    throw new Error(`Vidu Query Error: ${check.Response.Error.Message}`);
+                }
+
+                const taskData = check.Response?.AigcVideoTask || check.data?.task_result || check;
+                const rawStatus = (taskData.Status || taskData.status || check.Response?.Status || "").toString().toUpperCase();
+
+                if (rawStatus === "FINISH" || rawStatus === "SUCCESS" || rawStatus === "COMPLETED") {
+                    if (taskData.Output?.FileInfos?.[0]?.FileUrl) {
+                        return taskData.Output.FileInfos[0].FileUrl;
+                    }
+                    if (taskData.video_url) return taskData.video_url;
+                    if (taskData.url) return taskData.url;
+                    if (check.data?.video_url) return check.data.video_url;
+                    if (check.data?.url) return check.data.url;
+                    if (check.data?.video?.url) return check.data.video.url;
+                    if (check.data?.task_result?.videos?.[0]?.url) return check.data.task_result.videos[0].url;
+
+                    throw new Error("Vidu succeeded but no URL found.");
+                }
+
+                if (["FAIL", "FAILED", "FAILURE", "ERROR"].includes(rawStatus)) {
+                    throw new Error(`Vidu failed: ${taskData.Message || check.fail_reason || "Unknown error"}`);
+                }
+            } else {
+                const result = await fetchThirdParty(pollUrl, "GET", null, config, { timeout: 15000 });
+                throwIfAborted(signal);
+                const status = extractViduStatus(result);
+
+                if (["succeeded", "success", "completed", "finish", "finished"].includes(status)) {
+                    const url = extractViduResultUrl(result);
+                    if (url) return url;
+                    throw new Error(`Vidu succeeded but no output URL was found. Response: ${JSON.stringify(result)}`);
+                }
+
+                if (["failed", "failure", "error", "canceled", "cancelled"].includes(status)) {
+                    throw new Error(`Vidu failed: ${extractErrorMessage(result)}`);
+                }
+            }
+        } catch (error: any) {
+            if (isAbortError(error)) throw error;
+            if (isLegacy) {
+                if (attempts > 20 && error?.isNonRetryable) throw error;
+            } else {
+                if (error?.isNonRetryable || attempts > 170) throw error;
+            }
+        }
+
+        attempts++;
+    }
+
+    throw new Error("Vidu generation timed out");
+};
+
 const generateLegacyViduVideo = async (
     config: ModelConfig,
     prompt: string,
@@ -32,9 +108,11 @@ const generateLegacyViduVideo = async (
     resolution: string,
     duration: string,
     inputImages: string[],
-    promptOptimize: boolean
+    promptOptimize: boolean,
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal; modelName?: string }
 ): Promise<string> => {
-    const targetUrl = constructUrl(config.baseUrl, config.endpoint);
+    const baseUrl = config.baseUrl || "";
+    const targetUrl = constructUrl(baseUrl, config.endpoint);
     const durationInt = parseDuration(duration);
     const processedPrompt = sanitizePrompt(prompt);
 
@@ -79,49 +157,26 @@ const generateLegacyViduVideo = async (
     }
 
     const queryEndpoint = config.queryEndpoint || "/tencent-vod/v1/query/{task_id}";
-    const queryBase = constructUrl(config.baseUrl, queryEndpoint);
+    const queryBase = constructUrl(baseUrl, queryEndpoint);
+    const pollUrl = queryBase
+        .replace("{task_id}", encodeURIComponent(String(taskId)))
+        .replace("{id}", encodeURIComponent(String(taskId)));
 
-    let attempts = 0;
-    while (attempts < 120) {
-        await new Promise((resolve) => setTimeout(resolve, 5000));
-        const pollUrl = queryBase.replace("{task_id}", taskId).replace("{id}", taskId);
+    const pendingTask: PendingGenerationTask = {
+        taskId: String(taskId),
+        provider: "vidu",
+        kind: "VIDEO",
+        modelName: options?.modelName || "Vidu Q2 Pro",
+        modelId: config.modelId,
+        label: "ViduLegacy",
+        baseUrl,
+        queryUrl: pollUrl,
+        createdAt: Date.now(),
+        maxDurationMs: 120 * 5000,
+    };
+    options?.onTaskCreated?.(pendingTask);
 
-        try {
-            const check = await fetchThirdParty(pollUrl, "GET", null, config, { timeout: 10000 });
-
-            if (check.Response && check.Response.Error) {
-                throw new Error(`Vidu Query Error: ${check.Response.Error.Message}`);
-            }
-
-            const taskData = check.Response?.AigcVideoTask || check.data?.task_result || check;
-            const rawStatus = (taskData.Status || taskData.status || check.Response?.Status || "").toString().toUpperCase();
-
-            if (rawStatus === "FINISH" || rawStatus === "SUCCESS" || rawStatus === "COMPLETED") {
-                if (taskData.Output?.FileInfos?.[0]?.FileUrl) {
-                    return taskData.Output.FileInfos[0].FileUrl;
-                }
-
-                if (taskData.video_url) return taskData.video_url;
-                if (taskData.url) return taskData.url;
-                if (check.data?.video_url) return check.data.video_url;
-                if (check.data?.url) return check.data.url;
-                if (check.data?.video?.url) return check.data.video.url;
-                if (check.data?.task_result?.videos?.[0]?.url) return check.data.task_result.videos[0].url;
-
-                throw new Error("Vidu succeeded but no URL found.");
-            }
-
-            if (["FAIL", "FAILED", "FAILURE", "ERROR"].includes(rawStatus)) {
-                throw new Error(`Vidu failed: ${taskData.Message || check.fail_reason || "Unknown error"}`);
-            }
-        } catch (error: any) {
-            if (attempts > 20 && error?.isNonRetryable) throw error;
-        }
-
-        attempts++;
-    }
-
-    throw new Error("Vidu generation timed out");
+    return await pollViduTask(config, pendingTask, { signal: options?.signal });
 };
 
 const buildCreateEndpoint = (
@@ -246,7 +301,8 @@ export const generateViduVideo = async (
     inputImages: string[],
     isStartEndMode: boolean = false,
     isReferenceMode: boolean = false,
-    promptOptimize: boolean = false
+    promptOptimize: boolean = false,
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal; modelName?: string }
 ): Promise<string> => {
     const cleanedImages = Array.isArray(inputImages)
         ? inputImages.filter((src) => typeof src === "string" && src.trim().length > 0)
@@ -260,12 +316,14 @@ export const generateViduVideo = async (
             resolution,
             duration,
             cleanedImages,
-            promptOptimize
+            promptOptimize,
+            options
         );
     }
 
+    const baseUrl = config.baseUrl || "";
     const createEndpoint = buildCreateEndpoint(config, cleanedImages, isStartEndMode, isReferenceMode);
-    const createUrl = constructUrl(config.baseUrl, createEndpoint);
+    const createUrl = constructUrl(baseUrl, createEndpoint);
     const payload = buildViduPayload(
         config,
         prompt,
@@ -286,32 +344,24 @@ export const generateViduVideo = async (
     }
 
     const queryEndpoint = config.queryEndpoint || VIDU_RESULT_QUERY_ENDPOINT;
-    const queryUrlTemplate = constructUrl(config.baseUrl, queryEndpoint);
+    const queryUrlTemplate = constructUrl(baseUrl, queryEndpoint);
+    const pollUrl = queryUrlTemplate
+        .replace("{id}", encodeURIComponent(String(taskId)))
+        .replace("{task_id}", encodeURIComponent(String(taskId)));
 
-    let attempts = 0;
-    while (attempts < 180) {
-        await new Promise((resolve) => setTimeout(resolve, 5000));
-        const pollUrl = queryUrlTemplate.replace("{id}", taskId).replace("{task_id}", taskId);
+    const pendingTask: PendingGenerationTask = {
+        taskId: String(taskId),
+        provider: "vidu",
+        kind: "VIDEO",
+        modelName: options?.modelName || "Vidu Q3",
+        modelId: config.modelId,
+        label: "Vidu",
+        baseUrl,
+        queryUrl: pollUrl,
+        createdAt: Date.now(),
+        maxDurationMs: 180 * 5000,
+    };
+    options?.onTaskCreated?.(pendingTask);
 
-        try {
-            const result = await fetchThirdParty(pollUrl, "GET", null, config, { timeout: 15000 });
-            const status = extractViduStatus(result);
-
-            if (["succeeded", "success", "completed", "finish", "finished"].includes(status)) {
-                const url = extractViduResultUrl(result);
-                if (url) return url;
-                throw new Error(`Vidu succeeded but no output URL was found. Response: ${JSON.stringify(result)}`);
-            }
-
-            if (["failed", "failure", "error", "canceled", "cancelled"].includes(status)) {
-                throw new Error(`Vidu failed: ${extractErrorMessage(result)}`);
-            }
-        } catch (error: any) {
-            if (error?.isNonRetryable || attempts > 170) throw error;
-        }
-
-        attempts++;
-    }
-
-    throw new Error("Vidu generation timed out");
+    return await pollViduTask(config, pendingTask, { signal: options?.signal });
 };

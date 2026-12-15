@@ -24,14 +24,22 @@ export const BananaProHandler = {
 export const BananaProEditHandler = {
     rules: { resolutions: ['1k', '2k', '4k'], ratios: EXTENDED_RATIOS, supportsEdit: true },
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
-        return await generateBananaEdit(cfg, prompt, params.aspectRatio, params.resolution, params.inputImages);
+        return await generateBananaEdit(cfg, prompt, params.aspectRatio, params.resolution, params.inputImages, {
+            onTaskCreated: params.onTaskCreated,
+            signal: params.signal,
+            modelName: params.modelName || 'Banana Pro Edit',
+        });
     }
 };
 
 export const Banana2Handler = {
     rules: { resolutions: ['1k', '2k', '4k'], ratios: BANANA2_RATIOS, supportsEdit: true },
     generate: async (cfg: ModelConfig, prompt: string, params: any) => {
-        return await generateBananaEdit(cfg, prompt, params.aspectRatio, params.resolution, params.inputImages);
+        return await generateBananaEdit(cfg, prompt, params.aspectRatio, params.resolution, params.inputImages, {
+            onTaskCreated: params.onTaskCreated,
+            signal: params.signal,
+            modelName: params.modelName || 'Banana 2',
+        });
     }
 };
 

@@ -56,6 +56,54 @@ const TOOLS = [
     },
   },
   {
+    name: 'canvas_estimate_price',
+    description: 'Estimate live CNY price for a model by parameters via upstream /v1/pricing (falls back to local reference table if unsupported; uses the browser’s currently selected route unless routeModelId is provided).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        model: { type: 'string', description: 'Model name (e.g. HappyWan, SD 2.5, SD 2.0, Seedream 5.5) or exact upstream model ID.' },
+        resolution: { type: 'string', description: 'Optional resolution (e.g. 480p, 720p, 1080p, 2k, 4k).' },
+        duration: { type: 'string', description: 'Optional duration (e.g. 5s, 8s, 10s).' },
+        quality: { type: 'string', description: 'Optional image quality tier (e.g. low, medium, high).' },
+        count: { type: 'number', description: 'Number of outputs (default 1).' },
+        hasVideoInput: { type: 'boolean', description: 'Whether a reference video input is attached.' },
+        refVideoSeconds: { type: 'number', description: 'Optional total duration of reference video(s) in seconds.' },
+        routeModelId: { type: 'string', description: 'Optional route modelId override (defaults to current browser selection).' },
+        live: { type: 'boolean', description: 'Query live upstream /v1/pricing first (default true).' },
+        forceRefresh: { type: 'boolean', description: 'Bypass 5-minute client cache and refresh live price now.' },
+        clientId: { type: 'string' },
+      },
+      required: ['model'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'canvas_list_live_pricing',
+    description: 'Fetch the live upstream /v1/pricing catalog (real effective CNY prices, group/personal pricing, tiers, controls, health) using the API Key configured in the browser.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        capability: { type: 'string', enum: ['video', 'image', 'text', 'audio'], description: 'Optional capability filter.' },
+        model: { type: 'string', description: 'Optional exact upstream model ID filter.' },
+        forceRefresh: { type: 'boolean', description: 'Bypass cache and fetch fresh prices.' },
+        clientId: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'canvas_get_balance',
+    description: 'Query live account wallet balance (CNY) via upstream GET /v1/balance (read-only, no cost).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        model: { type: 'string', description: 'Optional model name whose configured API Key should be used (defaults to configured relay key).' },
+        clientId: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'canvas_list_projects',
     description: 'List all local Canvas projects stored in the browser.',
     inputSchema: {
@@ -302,6 +350,42 @@ async function handleToolCall(name, rawArgs = {}) {
       return await invokeBridge(
         'model.list',
         args.category ? { category: String(args.category) } : {},
+        { clientId },
+      );
+    }
+    case 'canvas_estimate_price': {
+      return await invokeBridge(
+        'model.estimate_price',
+        {
+          model: String(args.model || ''),
+          ...(args.resolution !== undefined ? { resolution: String(args.resolution) } : {}),
+          ...(args.duration !== undefined ? { duration: String(args.duration) } : {}),
+          ...(args.quality !== undefined ? { quality: String(args.quality) } : {}),
+          ...(args.count !== undefined ? { count: Number(args.count) } : {}),
+          ...(args.hasVideoInput !== undefined ? { hasVideoInput: Boolean(args.hasVideoInput) } : {}),
+          ...(args.refVideoSeconds !== undefined ? { refVideoSeconds: Number(args.refVideoSeconds) } : {}),
+          ...(args.routeModelId !== undefined ? { routeModelId: String(args.routeModelId) } : {}),
+          ...(args.live !== undefined ? { live: Boolean(args.live) } : {}),
+          ...(args.forceRefresh !== undefined ? { forceRefresh: Boolean(args.forceRefresh) } : {}),
+        },
+        { clientId },
+      );
+    }
+    case 'canvas_list_live_pricing': {
+      return await invokeBridge(
+        'model.live_pricing',
+        {
+          ...(args.capability !== undefined ? { capability: String(args.capability) } : {}),
+          ...(args.model !== undefined ? { model: String(args.model) } : {}),
+          ...(args.forceRefresh !== undefined ? { forceRefresh: Boolean(args.forceRefresh) } : {}),
+        },
+        { clientId },
+      );
+    }
+    case 'canvas_get_balance': {
+      return await invokeBridge(
+        'account.balance',
+        args.model !== undefined ? { model: String(args.model) } : {},
         { clientId },
       );
     }

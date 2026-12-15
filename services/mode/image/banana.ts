@@ -1,6 +1,8 @@
 
-import { ModelConfig } from "../types";
+import type { PendingGenerationTask } from "../../../types";
+import { ModelConfig, type OnTaskCreatedCallback, type PollTaskOptions } from "../types";
 import { fetchThirdParty, constructUrl, extractUrlFromContent } from "../network";
+import { sleepWithAbort, throwIfAborted } from "../taskUtils";
 
 const IMGBB_UPLOAD_URL = 'https://api.imgbb.com/1/upload';
 const IMGBB_API_KEY = '3fcc8e95dc5395ae49bfedcb59302ca1';
@@ -223,12 +225,84 @@ export const generateBananaChatImage = async (
     return extractUrlFromContent(content);
 };
 
+const extractBananaUrl = (data: any): string | null => {
+    if (!data) return null;
+
+    // Handle deep nesting: data.data.data.images (From User Log)
+    const deepImages = data?.data?.data?.images;
+    if (Array.isArray(deepImages) && deepImages[0]?.url) {
+        return deepImages[0].url;
+    }
+
+    // Handle standard nesting: data.data.images
+    const midImages = data?.data?.images;
+    if (Array.isArray(midImages) && midImages[0]?.url) {
+        return midImages[0].url;
+    }
+
+    // Handle root nesting: images
+    const rootImages = data?.images;
+    if (Array.isArray(rootImages) && rootImages[0]?.url) {
+        return rootImages[0].url;
+    }
+
+    // Handle direct URLs
+    if (data?.url) return data.url;
+    if (data?.data?.url) return data.data.url;
+    if (data?.output?.url) return data.output.url;
+    if (data?.result?.url) return data.result.url;
+
+    return null;
+};
+
+export const pollBananaEditTask = async (
+    config: ModelConfig,
+    task: PendingGenerationTask,
+    options?: PollTaskOptions
+): Promise<string> => {
+    const signal = options?.signal;
+    const queryUrl = task.queryUrl;
+
+    let attempts = 0;
+    while (attempts < 120) {
+        throwIfAborted(signal);
+        await sleepWithAbort(attempts === 0 && options?.immediateFirstPoll ? 400 : 3000, signal);
+
+        const check = await fetchThirdParty(queryUrl, 'GET', null, config, { timeout: 10000 });
+        throwIfAborted(signal);
+
+        const url = extractBananaUrl(check);
+        if (url) return url;
+
+        const status = extractBananaStatus(check);
+        const errMsg = extractBananaErrorMessage(check);
+        const explicitFailure = check?.success === false || check?.data?.success === false;
+        const explicitFailureWithError = explicitFailure && (
+            isFailureStatus(status) ||
+            hasErrorHintInMessage(errMsg) ||
+            (errMsg && !isPositiveOrNeutralMessage(errMsg))
+        );
+
+        if (isSuccessStatus(status)) {
+            // Some providers mark success before URL propagation; keep polling.
+        } else if (isFailureStatus(status) || explicitFailureWithError) {
+            const finalError = errMsg && !isPositiveOrNeutralMessage(errMsg)
+                ? errMsg
+                : (status || 'Unknown error');
+            throw new Error(`Banana Edit failed: ${finalError}`);
+        }
+        attempts++;
+    }
+    throw new Error("Banana Edit timed out");
+};
+
 export const generateBananaEdit = async (
     config: ModelConfig,
     prompt: string, 
     aspectRatio: string,
     resolution: string,
-    inputImages: string[]
+    inputImages: string[],
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal; modelName?: string }
 ): Promise<string> => {
     const hasInput = inputImages.length > 0;
     const uploadedInputImages = hasInput
@@ -253,36 +327,6 @@ export const generateBananaEdit = async (
     }
 
     const res = await fetchThirdParty(targetUrl, 'POST', payload, config, { timeout: 200000 });
-    
-    const extractBananaUrl = (data: any) => {
-        if (!data) return null;
-        
-        // Handle deep nesting: data.data.data.images (From User Log)
-        const deepImages = data?.data?.data?.images;
-        if (Array.isArray(deepImages) && deepImages[0]?.url) {
-            return deepImages[0].url;
-        }
-
-        // Handle standard nesting: data.data.images
-        const midImages = data?.data?.images;
-        if (Array.isArray(midImages) && midImages[0]?.url) {
-             return midImages[0].url;
-        }
-
-        // Handle root nesting: images
-        const rootImages = data?.images;
-        if (Array.isArray(rootImages) && rootImages[0]?.url) {
-             return rootImages[0].url;
-        }
-
-        // Handle direct URLs
-        if (data?.url) return data.url;
-        if (data?.data?.url) return data.data.url;
-        if (data?.output?.url) return data.output.url;
-        if (data?.result?.url) return data.result.url;
-        
-        return null;
-    };
 
     const immediateUrl = extractBananaUrl(res);
     if (immediateUrl) return immediateUrl;
@@ -310,32 +354,19 @@ export const generateBananaEdit = async (
         : fallbackQueryEndpoint;
     const queryUrl = constructUrl(config.baseUrl, resolvedQueryEndpoint);
 
-    let attempts = 0;
-    while (attempts < 120) {
-        await new Promise(r => setTimeout(r, 3000));
-        const check = await fetchThirdParty(queryUrl, 'GET', null, config, { timeout: 10000 });
+    const pendingTask: PendingGenerationTask = {
+        taskId: String(taskId),
+        provider: 'banana_edit',
+        kind: 'IMAGE',
+        modelName: options?.modelName || 'Banana Pro Edit',
+        modelId: config.modelId,
+        label: options?.modelName || 'Banana Edit',
+        baseUrl: config.baseUrl || '',
+        queryUrl,
+        createdAt: Date.now(),
+        maxDurationMs: 120 * 3000,
+    };
+    options?.onTaskCreated?.(pendingTask);
 
-        const url = extractBananaUrl(check);
-        if (url) return url;
-
-        const status = extractBananaStatus(check);
-        const errMsg = extractBananaErrorMessage(check);
-        const explicitFailure = check?.success === false || check?.data?.success === false;
-        const explicitFailureWithError = explicitFailure && (
-            isFailureStatus(status) ||
-            hasErrorHintInMessage(errMsg) ||
-            (errMsg && !isPositiveOrNeutralMessage(errMsg))
-        );
-
-        if (isSuccessStatus(status)) {
-            // Some providers mark success before URL propagation; keep polling.
-        } else if (isFailureStatus(status) || explicitFailureWithError) {
-            const finalError = errMsg && !isPositiveOrNeutralMessage(errMsg)
-                ? errMsg
-                : (status || 'Unknown error');
-            throw new Error(`Banana Edit failed: ${finalError}`);
-        }
-        attempts++;
-    }
-    throw new Error("Banana Edit timed out");
+    return await pollBananaEditTask(config, pendingTask, { signal: options?.signal });
 };

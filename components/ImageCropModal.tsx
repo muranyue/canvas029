@@ -16,6 +16,7 @@ export interface ImageCropResult {
 
 interface ImageCropModalProps {
     source: string;
+    fallbackSource?: string;
     isDark: boolean;
     onCancel: () => void;
     onConfirm: (result: ImageCropResult) => void | Promise<void>;
@@ -40,16 +41,129 @@ const normalizeRect = (startX: number, startY: number, endX: number, endY: numbe
     height: Math.abs(endY - startY),
 });
 
-export const ImageCropModal: React.FC<ImageCropModalProps> = ({ source, isDark, onCancel, onConfirm }) => {
+const fetchAsBlobUrl = async (url: string, init: RequestInit): Promise<{ src: string; revoke: () => void }> => {
+    const res = await fetch(url, init);
+    if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    const mime = (blob.type || '').toLowerCase();
+    if (!blob.size || mime.includes('text/html') || mime.includes('application/json')) {
+        throw new Error('Response was not a valid image.');
+    }
+    const objectUrl = URL.createObjectURL(blob);
+    return {
+        src: objectUrl,
+        revoke: () => URL.revokeObjectURL(objectUrl),
+    };
+};
+
+const resolveCandidateToSafeSrc = async (
+    candidate: string,
+    signal: AbortSignal,
+): Promise<{ src: string; revoke?: () => void }> => {
+    const trimmed = String(candidate || '').trim();
+    if (!trimmed) throw new Error('Empty image source.');
+
+    if (!/^https?:\/\//i.test(trimmed)) {
+        return { src: trimmed };
+    }
+
+    // 1. Direct CORS fetch avoids Chrome's non-CORS <img> cache taint conflicts when upstream allows CORS
+    try {
+        return await fetchAsBlobUrl(trimmed, {
+            mode: 'cors',
+            credentials: 'omit',
+            signal,
+        });
+    } catch (directError) {
+        if (signal.aborted) throw directError;
+    }
+
+    // 2. Same-origin dev/preview proxy fallback when upstream blocks CORS
+    return await fetchAsBlobUrl(`/__image_proxy?url=${encodeURIComponent(trimmed)}`, {
+        signal,
+    });
+};
+
+export const ImageCropModal: React.FC<ImageCropModalProps> = ({
+    source,
+    fallbackSource,
+    isDark,
+    onCancel,
+    onConfirm,
+}) => {
     const stageRef = useRef<HTMLDivElement>(null);
     const imageRef = useRef<HTMLImageElement>(null);
     const interactionRef = useRef<Interaction | null>(null);
     const displaySizeRef = useRef({ width: 0, height: 0 });
+    const [resolvedSrc, setResolvedSrc] = useState<string | null>(null);
+    const [isLoadingImage, setIsLoadingImage] = useState(true);
     const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 });
     const [displaySize, setDisplaySize] = useState({ width: 0, height: 0 });
     const [crop, setCrop] = useState<CropRect | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [isConfirming, setIsConfirming] = useState(false);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        let activeRevoke: (() => void) | undefined;
+        let cancelled = false;
+
+        displaySizeRef.current = { width: 0, height: 0 };
+        setNaturalSize({ width: 0, height: 0 });
+        setDisplaySize({ width: 0, height: 0 });
+        setCrop(null);
+        setError(null);
+        setResolvedSrc(null);
+        setIsLoadingImage(true);
+
+        const candidates = [
+            source,
+            ...(fallbackSource && fallbackSource !== source ? [fallbackSource] : []),
+        ].filter(Boolean);
+
+        const loadSafeImage = async () => {
+            for (const candidate of candidates) {
+                if (cancelled || controller.signal.aborted) return;
+                try {
+                    const resolved = await resolveCandidateToSafeSrc(candidate, controller.signal);
+                    if (cancelled || controller.signal.aborted) {
+                        resolved.revoke?.();
+                        return;
+                    }
+                    activeRevoke = resolved.revoke;
+                    setResolvedSrc(resolved.src);
+                    return;
+                } catch {
+                    // Try next candidate
+                }
+            }
+
+            if (!cancelled && !controller.signal.aborted) {
+                setIsLoadingImage(false);
+                setError('无法加载该图片进行剪裁（原图链接可能已过期或跨域受限）。');
+            }
+        };
+
+        loadSafeImage();
+
+        return () => {
+            cancelled = true;
+            controller.abort();
+            activeRevoke?.();
+        };
+    }, [source, fallbackSource]);
+
+    useEffect(() => {
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && !isConfirming) {
+                onCancel();
+            }
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [isConfirming, onCancel]);
 
     const updateDisplaySize = useCallback((width: number, height: number) => {
         if (!width || !height) return;
@@ -203,17 +317,45 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({ source, isDark, 
     const frameStyle = crop ? { left: crop.x, top: crop.y, width: crop.width, height: crop.height } : undefined;
 
     return (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget && !isConfirming) onCancel(); }}>
-            <div className={`w-full max-w-[1180px] rounded-2xl border p-4 shadow-2xl ${isDark ? 'border-zinc-700 bg-[#151619] text-zinc-100' : 'border-gray-200 bg-white text-gray-900'}`} data-interactive="true">
+        <div
+            className="fixed inset-0 z-[220] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+            onMouseDown={(event) => {
+                if (event.target === event.currentTarget && !isConfirming) onCancel();
+            }}
+        >
+            <div
+                className={`w-full max-w-[1180px] rounded-2xl border p-4 shadow-2xl ${
+                    isDark ? 'border-zinc-700 bg-[#151619] text-zinc-100' : 'border-gray-200 bg-white text-gray-900'
+                }`}
+                data-interactive="true"
+            >
                 <div className="mb-3 flex items-center justify-between">
                     <div>
                         <h2 className="text-sm font-semibold">Crop Image</h2>
-                        <p className={`mt-1 text-[11px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>Drag the frame to move it, or drag a corner to resize it.</p>
+                        <p className={`mt-1 text-[11px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
+                            Drag the frame to move it, or drag a corner to resize it.
+                        </p>
                     </div>
-                    <button className={`rounded-lg p-2 ${isDark ? 'text-zinc-400 hover:bg-zinc-800 hover:text-white' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900'}`} onClick={onCancel} disabled={isConfirming} data-interactive="true"><Icons.X size={18} /></button>
+                    <button
+                        className={`rounded-lg p-2 ${
+                            isDark ? 'text-zinc-400 hover:bg-zinc-800 hover:text-white' : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900'
+                        }`}
+                        onClick={onCancel}
+                        disabled={isConfirming}
+                        data-interactive="true"
+                    >
+                        <Icons.X size={18} />
+                    </button>
                 </div>
 
-                <div className="flex min-h-[240px] items-center justify-center overflow-auto rounded-xl bg-black/30 p-3">
+                <div className="relative flex min-h-[260px] items-center justify-center overflow-auto rounded-xl bg-black/30 p-3">
+                    {isLoadingImage && !error && (
+                        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs text-zinc-400">
+                            <Icons.Loader2 size={20} className="animate-spin text-lime-400" />
+                            <span>正在加载图片...</span>
+                        </div>
+                    )}
+
                     <div
                         ref={stageRef}
                         className="relative select-none touch-none"
@@ -224,21 +366,26 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({ source, isDark, 
                         onPointerCancel={handlePointerUp}
                         data-interactive="true"
                     >
-                        <img
-                            ref={imageRef}
-                            src={source}
-                            alt="Crop source"
-                            className="block h-full w-full object-fill"
-                            crossOrigin={/^https?:\/\//i.test(source) ? 'anonymous' : undefined}
-                            draggable={false}
-                            onLoad={(event) => {
-                                const width = event.currentTarget.naturalWidth;
-                                const height = event.currentTarget.naturalHeight;
-                                setNaturalSize({ width, height });
-                                updateDisplaySize(width, height);
-                            }}
-                            onError={() => setError('The image could not be loaded for cropping.')}
-                        />
+                        {resolvedSrc && (
+                            <img
+                                ref={imageRef}
+                                src={resolvedSrc}
+                                alt="Crop source"
+                                className="block h-full w-full object-fill"
+                                draggable={false}
+                                onLoad={(event) => {
+                                    const width = event.currentTarget.naturalWidth;
+                                    const height = event.currentTarget.naturalHeight;
+                                    setIsLoadingImage(false);
+                                    setNaturalSize({ width, height });
+                                    updateDisplaySize(width, height);
+                                }}
+                                onError={() => {
+                                    setIsLoadingImage(false);
+                                    setError('无法加载该图片进行剪裁（原图链接可能已过期或跨域受限）。');
+                                }}
+                            />
+                        )}
                         {crop && crop.width > 0 && crop.height > 0 && (
                             <div
                                 className="absolute cursor-move border-2 border-lime-400 bg-transparent shadow-[0_0_0_9999px_rgba(0,0,0,0.55)]"
@@ -249,7 +396,13 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({ source, isDark, 
                                 {(['nw', 'ne', 'sw', 'se'] as const).map((handle) => (
                                     <span
                                         key={handle}
-                                        className={`absolute h-3 w-3 rounded-sm border-2 border-white bg-lime-400 shadow ${handle.includes('n') ? '-top-1.5' : '-bottom-1.5'} ${handle.includes('w') ? '-left-1.5' : '-right-1.5'} ${handle === 'nw' || handle === 'se' ? 'cursor-nwse-resize' : 'cursor-nesw-resize'}`}
+                                        className={`absolute h-3 w-3 rounded-sm border-2 border-white bg-lime-400 shadow ${
+                                            handle.includes('n') ? '-top-1.5' : '-bottom-1.5'
+                                        } ${
+                                            handle.includes('w') ? '-left-1.5' : '-right-1.5'
+                                        } ${
+                                            handle === 'nw' || handle === 'se' ? 'cursor-nwse-resize' : 'cursor-nesw-resize'
+                                        }`}
                                         data-crop-control="true"
                                         data-crop-handle={handle}
                                         onPointerDown={handleCropPointerDown}
@@ -260,12 +413,38 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({ source, isDark, 
                     </div>
                 </div>
 
-                {error && <div className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">{error}</div>}
+                {error && (
+                    <div className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                        {error}
+                    </div>
+                )}
                 <div className="mt-4 flex items-center justify-between gap-3">
-                    <span className={`text-[11px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>{naturalSize.width && naturalSize.height ? `Output: ${Math.round((crop?.width || 0) / displaySize.width * naturalSize.width)} x ${Math.round((crop?.height || 0) / displaySize.height * naturalSize.height)} px` : 'Loading image...'}</span>
+                    <span className={`text-[11px] ${isDark ? 'text-zinc-500' : 'text-gray-500'}`}>
+                        {naturalSize.width && naturalSize.height
+                            ? `Output: ${Math.round((crop?.width || 0) / displaySize.width * naturalSize.width)} x ${Math.round((crop?.height || 0) / displaySize.height * naturalSize.height)} px`
+                            : error
+                                ? '加载失败'
+                                : 'Loading image...'}
+                    </span>
                     <div className="flex gap-2">
-                        <button className={`rounded-lg border px-4 py-2 text-xs font-medium ${isDark ? 'border-zinc-700 text-zinc-300 hover:bg-zinc-800' : 'border-gray-200 text-gray-700 hover:bg-gray-100'}`} onClick={onCancel} disabled={isConfirming} data-interactive="true">Cancel</button>
-                        <button className="rounded-lg bg-lime-600 px-4 py-2 text-xs font-semibold text-white hover:bg-lime-500 disabled:cursor-not-allowed disabled:opacity-50" onClick={handleConfirm} disabled={isConfirming || !crop || !naturalSize.width} data-interactive="true">{isConfirming ? 'Creating...' : 'Create Cropped Image'}</button>
+                        <button
+                            className={`rounded-lg border px-4 py-2 text-xs font-medium ${
+                                isDark ? 'border-zinc-700 text-zinc-300 hover:bg-zinc-800' : 'border-gray-200 text-gray-700 hover:bg-gray-100'
+                            }`}
+                            onClick={onCancel}
+                            disabled={isConfirming}
+                            data-interactive="true"
+                        >
+                            Cancel
+                        </button>
+                        <button
+                            className="rounded-lg bg-lime-600 px-4 py-2 text-xs font-semibold text-white hover:bg-lime-500 disabled:cursor-not-allowed disabled:opacity-50"
+                            onClick={handleConfirm}
+                            disabled={isConfirming || !crop || !naturalSize.width}
+                            data-interactive="true"
+                        >
+                            {isConfirming ? 'Creating...' : 'Create Cropped Image'}
+                        </button>
                     </div>
                 </div>
             </div>

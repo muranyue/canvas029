@@ -1,3 +1,5 @@
+import { isSignedUrlExpiredByQuery, isTemporaryHostedUrl } from './mediaFreshness';
+
 const TMPFILES_UPLOAD_ENDPOINT = 'https://tmpfiles.org/api/v1/upload';
 const TMPFILES_EXPIRE_SECONDS = 30 * 60;
 const TMPFILES_REUSE_SAFETY_MARGIN_MS = 5 * 60 * 1000;
@@ -41,13 +43,25 @@ const resolveTmpFilesDirectUrl = async (shareUrl: string): Promise<string> => {
 
 export const isTemporaryAudioUrlUsable = (url?: string, expiresAt?: number): url is string => {
     if (!url || !/^https?:\/\//i.test(url)) return false;
+    if (isSignedUrlExpiredByQuery(url)) return false;
+    if (isTemporaryHostedUrl(url) && !expiresAt) return false;
     if (!expiresAt) return true;
     return Date.now() < expiresAt - TMPFILES_REUSE_SAFETY_MARGIN_MS;
 };
 
-export const uploadAudioToTmpFiles = async (file: File): Promise<TemporaryAudioUpload> => {
-    if (!(file instanceof File)) throw new Error('The local audio file is unavailable. Please select it again.');
-    if (file.size <= 0) throw new Error('The selected audio file is empty.');
+export const uploadAudioToTmpFiles = async (
+    fileOrBlob: File | Blob,
+    fallbackFileName = 'media.bin'
+): Promise<TemporaryAudioUpload> => {
+    if (!(fileOrBlob instanceof Blob)) {
+        throw new Error('The local media file is unavailable. Please select it again.');
+    }
+    const file = fileOrBlob instanceof File
+        ? fileOrBlob
+        : new File([fileOrBlob], fallbackFileName, {
+            type: fileOrBlob.type || 'application/octet-stream',
+        });
+    if (file.size <= 0) throw new Error('The selected media file is empty.');
     if (file.size > TMPFILES_MAX_FILE_BYTES) throw new Error('tmpfiles.org accepts files up to 100 MB.');
 
     const form = new FormData();

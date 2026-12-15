@@ -25,6 +25,11 @@ Commands:
   status
   state
   models [--category IMAGE|VIDEO]
+  price --model <name> [--resolution <res>] [--duration <d>] [--quality <q>] [--count <n>]
+        [--has-video-input] [--ref-video-seconds <sec>] [--route <modelId>]
+        [--refresh] [--static-only]
+  price --list [--capability video|image|text|audio] [--model <exactId>] [--refresh]
+  balance [--model <name>]
   projects list [--include-covers]
   projects create <name> [--desc <text>] [--no-open]
   projects open <projectId>
@@ -65,6 +70,10 @@ const BOOLEAN_FLAGS = new Set([
   'no-wait',
   'prompt-optimize',
   'allow-overlap',
+  'has-video-input',
+  'refresh',
+  'static-only',
+  'list',
 ]);
 
 function parseArgs(argv) {
@@ -223,6 +232,46 @@ async function runCli() {
         flags.category ? { category: String(flags.category) } : {},
         opts(),
       );
+      break;
+    }
+    case 'price': {
+      if (flags.list) {
+        const params = {
+          ...(flags.capability ? { capability: String(flags.capability) } : {}),
+          ...(typeof flags.model === 'string' && flags.model.trim() ? { model: flags.model.trim() } : {}),
+          ...(flags.refresh ? { forceRefresh: true } : {}),
+        };
+        output = await invokeBridge('model.live_pricing', params, opts());
+        break;
+      }
+      const model = typeof flags.model === 'string' && flags.model.trim()
+        ? flags.model.trim()
+        : (typeof sub === 'string' && sub.trim() ? sub.trim() : '');
+      if (!model) {
+        throw new Error('Usage: price --model <name> [--resolution <res>] [--duration <d>] [--count <n>] [--refresh] | price --list [--capability video|image|text|audio]');
+      }
+      const params = {
+        model,
+        live: !flags['static-only'],
+        ...(flags.refresh ? { forceRefresh: true } : {}),
+      };
+      if (flags.resolution !== undefined) params.resolution = String(flags.resolution);
+      if (flags.duration !== undefined) params.duration = String(flags.duration);
+      if (flags.quality !== undefined) params.quality = String(flags.quality);
+      const count = toNumberIfPresent(flags.count, 'count');
+      if (count !== undefined) params.count = count;
+      if (flags['has-video-input'] !== undefined) params.hasVideoInput = Boolean(flags['has-video-input']);
+      const refVideoSeconds = toNumberIfPresent(flags['ref-video-seconds'], 'ref-video-seconds');
+      if (refVideoSeconds !== undefined) params.refVideoSeconds = refVideoSeconds;
+      if (typeof flags.route === 'string' && flags.route.trim()) params.routeModelId = flags.route.trim();
+      output = await invokeBridge('model.estimate_price', params, opts());
+      break;
+    }
+    case 'balance': {
+      const model = typeof flags.model === 'string' && flags.model.trim()
+        ? flags.model.trim()
+        : (typeof sub === 'string' && sub.trim() ? sub.trim() : undefined);
+      output = await invokeBridge('account.balance', model ? { model } : {}, opts());
       break;
     }
     case 'projects': {

@@ -1,6 +1,8 @@
 
-import { ModelConfig } from "../types";
+import type { PendingGenerationTask } from "../../../types";
+import { ModelConfig, type OnTaskCreatedCallback, type PollTaskOptions } from "../types";
 import { fetchThirdParty, constructUrl } from "../network";
+import { isAbortError, sleepWithAbort, throwIfAborted } from "../taskUtils";
 import { uploadImageSourceToImgbb } from "./sd2Assets";
 
 const MINMAX_H3_TEXT_ENDPOINT = '/api/v1/comfyui/comfyui_workflow/minimax_h3_zm_u24';
@@ -154,6 +156,37 @@ const extractMinmaxH3ResultUrls = (payload: any): string[] => {
     });
 };
 
+export const pollMinmaxH3Task = async (
+    config: ModelConfig,
+    task: PendingGenerationTask,
+    options?: PollTaskOptions
+): Promise<string> => {
+    const signal = options?.signal;
+    const queryUrl = task.queryUrl;
+
+    for (let attempt = 0; attempt < MINMAX_H3_MAX_POLL_ATTEMPTS; attempt++) {
+        throwIfAborted(signal);
+        await sleepWithAbort(attempt === 0 && options?.immediateFirstPoll ? 400 : MINMAX_H3_POLL_INTERVAL_MS, signal);
+        throwIfAborted(signal);
+        const queryResponse = await fetchAutodlJson(queryUrl, 'GET', config, undefined, 30000);
+        throwIfAborted(signal);
+        const data = queryResponse?.data || queryResponse;
+        const status = String(data?.status || queryResponse?.status || '').trim().toUpperCase();
+
+        if (status === 'SUCCESS') {
+            const urls = extractMinmaxH3ResultUrls(queryResponse);
+            if (urls.length > 0) return urls[0];
+            throw new Error('Minmax H3 task succeeded but did not return a video URL in data.results.');
+        }
+        if (status === 'FAILED' || status === 'FAIL' || status === 'ERROR') {
+            const reason = getAutodlErrorMessage(data, getAutodlErrorMessage(queryResponse));
+            throw new Error(`Minmax H3 task failed: ${reason}`);
+        }
+    }
+
+    throw new Error(`Minmax H3 generation timed out after ${Math.round((MINMAX_H3_MAX_POLL_ATTEMPTS * MINMAX_H3_POLL_INTERVAL_MS) / 60000)} minutes.`);
+};
+
 export const generateMinimaxH3Video = async (
     config: ModelConfig,
     prompt: string,
@@ -161,7 +194,8 @@ export const generateMinimaxH3Video = async (
     duration: string,
     inputMedia: MinmaxH3MediaInput[],
     isStartEndMode: boolean,
-    _isReferenceMode: boolean
+    _isReferenceMode: boolean,
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal; modelName?: string }
 ): Promise<string> => {
     const normalizedPrompt = String(prompt || '')
         .replace(/@(Image|Video|Audio)(?:\s+)?(\d+)/gi, '$1 $2')
@@ -197,7 +231,8 @@ export const generateMinimaxH3Video = async (
         });
     }
 
-    const createUrl = constructUrl(config.baseUrl || 'https://www.autodl.art', endpoint);
+    const baseUrl = config.baseUrl || 'https://www.autodl.art';
+    const createUrl = constructUrl(baseUrl, endpoint);
     const createResponse = await fetchAutodlJson(createUrl, 'POST', config, payload, 180000);
     const taskId = createResponse?.data?.task_id || createResponse?.task_id || createResponse?.data?.id || createResponse?.id;
     if (!taskId) throw new Error('Minmax H3 create task did not return task_id.');
@@ -206,26 +241,23 @@ export const generateMinimaxH3Video = async (
     const queryPath = queryTemplate
         .replace(/\{task_id\}/g, encodeURIComponent(String(taskId)))
         .replace(/\{id\}/g, encodeURIComponent(String(taskId)));
-    const queryUrl = constructUrl(config.baseUrl || 'https://www.autodl.art', queryPath);
+    const queryUrl = constructUrl(baseUrl, queryPath);
 
-    for (let attempt = 0; attempt < MINMAX_H3_MAX_POLL_ATTEMPTS; attempt++) {
-        await new Promise(resolve => window.setTimeout(resolve, MINMAX_H3_POLL_INTERVAL_MS));
-        const queryResponse = await fetchAutodlJson(queryUrl, 'GET', config, undefined, 30000);
-        const data = queryResponse?.data || queryResponse;
-        const status = String(data?.status || queryResponse?.status || '').trim().toUpperCase();
+    const pendingTask: PendingGenerationTask = {
+        taskId: String(taskId),
+        provider: 'minmax_h3',
+        kind: 'VIDEO',
+        modelName: options?.modelName || 'Minmax H3',
+        modelId: config.modelId,
+        label: 'Minmax H3',
+        baseUrl,
+        queryUrl,
+        createdAt: Date.now(),
+        maxDurationMs: MINMAX_H3_MAX_POLL_ATTEMPTS * MINMAX_H3_POLL_INTERVAL_MS,
+    };
+    options?.onTaskCreated?.(pendingTask);
 
-        if (status === 'SUCCESS') {
-            const urls = extractMinmaxH3ResultUrls(queryResponse);
-            if (urls.length > 0) return urls[0];
-            throw new Error('Minmax H3 task succeeded but did not return a video URL in data.results.');
-        }
-        if (status === 'FAILED' || status === 'FAIL' || status === 'ERROR') {
-            const reason = getAutodlErrorMessage(data, getAutodlErrorMessage(queryResponse));
-            throw new Error(`Minmax H3 task failed: ${reason}`);
-        }
-    }
-
-    throw new Error(`Minmax H3 generation timed out after ${Math.round((MINMAX_H3_MAX_POLL_ATTEMPTS * MINMAX_H3_POLL_INTERVAL_MS) / 60000)} minutes.`);
+    return await pollMinmaxH3Task(config, pendingTask, { signal: options?.signal });
 };
 
 const retrieveMinimaxFile = async (fileId: string, taskId: string, config: ModelConfig): Promise<string> => {
@@ -261,15 +293,64 @@ const retrieveMinimaxFile = async (fileId: string, taskId: string, config: Model
     }
 };
 
+export const pollMinimaxVideoTask = async (
+    config: ModelConfig,
+    task: PendingGenerationTask,
+    options?: PollTaskOptions
+): Promise<string> => {
+     const signal = options?.signal;
+     const pollUrl = task.queryUrl;
+     const taskId = task.taskId;
+     const effectiveConfig = task.downloadEndpoint && !config.downloadEndpoint
+        ? { ...config, downloadEndpoint: task.downloadEndpoint }
+        : config;
+
+     let attempts = 0;
+     while (attempts < 120) {
+        throwIfAborted(signal);
+        await sleepWithAbort(attempts === 0 && options?.immediateFirstPoll ? 400 : 5000, signal);
+        try {
+            const check = await fetchThirdParty(pollUrl, 'GET', null, effectiveConfig, { timeout: 10000 });
+            throwIfAborted(signal);
+            
+            const rootData = check.data;
+            if (rootData && typeof rootData === 'object') {
+                const status = (rootData.status || '').toString().toUpperCase();
+                if (status === 'SUCCESS' || status === 'OK') {
+                    if (rootData.data?.file?.download_url) return rootData.data.file.download_url;
+                    const fileId = rootData.data?.file_id || rootData.file_id;
+                    if (fileId) return await retrieveMinimaxFile(fileId, taskId, effectiveConfig);
+                } else if (status === 'FAIL' || status === 'FAILED') {
+                    throw new Error(`Minimax failed: ${rootData.fail_reason || 'Unknown'}`);
+                }
+            }
+
+            const flatStatus = (check.status || '').toString().toUpperCase();
+            if ((flatStatus === 'SUCCESS' || flatStatus === 'OK') && check.file_id) {
+                return await retrieveMinimaxFile(check.file_id, taskId, effectiveConfig);
+            } else if (flatStatus === 'FAIL' || flatStatus === 'FAILED') {
+                throw new Error(`Minimax failed: ${check.base_resp?.status_msg || 'Unknown'}`);
+            }
+        } catch (e: any) {
+             if (isAbortError(e)) throw e;
+             if (attempts > 10 && e.isNonRetryable) throw e;
+        }
+        attempts++;
+     }
+     throw new Error("Minimax timeout");
+};
+
 export const generateMinimaxVideo = async (
     config: ModelConfig,
     prompt: string,
     aspectRatio: string,
     inputImages: string[],
     isStartEndMode: boolean,
-    promptOptimize?: boolean
+    promptOptimize?: boolean,
+    options?: { onTaskCreated?: OnTaskCreatedCallback; signal?: AbortSignal; modelName?: string }
 ): Promise<string> => {
-     const targetUrl = constructUrl(config.baseUrl, config.endpoint);
+     const baseUrl = config.baseUrl || '';
+     const targetUrl = constructUrl(baseUrl, config.endpoint);
      const payload: any = {
         model: config.modelId,
         prompt: prompt,
@@ -290,37 +371,26 @@ export const generateMinimaxVideo = async (
      
      // Polling
      const qUrl = config.queryEndpoint 
-        ? constructUrl(config.baseUrl, config.queryEndpoint)
+        ? constructUrl(baseUrl, config.queryEndpoint)
         : `${targetUrl}/${taskId}`;
-        
-     let attempts = 0;
-     while (attempts < 120) {
-        await new Promise(r => setTimeout(r, 5000));
-        try {
-            const check = await fetchThirdParty(qUrl.includes(taskId) || (config.queryEndpoint && config.queryEndpoint.includes('{id}')) ? qUrl : `${qUrl}?task_id=${taskId}`, 'GET', null, config, { timeout: 10000 });
-            
-            const rootData = check.data;
-            if (rootData && typeof rootData === 'object') {
-                const status = (rootData.status || '').toString().toUpperCase();
-                if (status === 'SUCCESS' || status === 'OK') {
-                    if (rootData.data?.file?.download_url) return rootData.data.file.download_url;
-                    const fileId = rootData.data?.file_id || rootData.file_id;
-                    if (fileId) return await retrieveMinimaxFile(fileId, taskId, config);
-                } else if (status === 'FAIL' || status === 'FAILED') {
-                    throw new Error(`Minimax failed: ${rootData.fail_reason || 'Unknown'}`);
-                }
-            }
+     const finalQueryUrl = qUrl.includes(String(taskId)) || (config.queryEndpoint && config.queryEndpoint.includes('{id}'))
+        ? qUrl.replace('{id}', encodeURIComponent(String(taskId))).replace('{task_id}', encodeURIComponent(String(taskId)))
+        : `${qUrl}?task_id=${encodeURIComponent(String(taskId))}`;
 
-            const flatStatus = (check.status || '').toString().toUpperCase();
-            if ((flatStatus === 'SUCCESS' || flatStatus === 'OK') && check.file_id) {
-                return await retrieveMinimaxFile(check.file_id, taskId, config);
-            } else if (flatStatus === 'FAIL' || flatStatus === 'FAILED') {
-                throw new Error(`Minimax failed: ${check.base_resp?.status_msg || 'Unknown'}`);
-            }
-        } catch (e: any) {
-             if (attempts > 10 && e.isNonRetryable) throw e;
-        }
-        attempts++;
-     }
-     throw new Error("Minimax timeout");
+     const pendingTask: PendingGenerationTask = {
+        taskId: String(taskId),
+        provider: 'minimax',
+        kind: 'VIDEO',
+        modelName: options?.modelName || 'Hailuo 2.3',
+        modelId: config.modelId,
+        label: options?.modelName || 'Hailuo',
+        baseUrl,
+        queryUrl: finalQueryUrl,
+        downloadEndpoint: config.downloadEndpoint || '/v1/files/retrieve',
+        createdAt: Date.now(),
+        maxDurationMs: 120 * 5000,
+     };
+     options?.onTaskCreated?.(pendingTask);
+
+     return await pollMinimaxVideoTask(config, pendingTask, { signal: options?.signal });
 };

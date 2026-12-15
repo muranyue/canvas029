@@ -1,6 +1,7 @@
-import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
+import React, { useRef, useEffect, useState, useMemo, useCallback, useSyncExternalStore } from 'react';
 import Sidebar from './components/Sidebar';
 import { CanvasTransform, Point, NodeData, NodeType, ProjectMeta } from './types';
+import { backgroundTaskManager } from './services/backgroundTaskManager';
 import { ThemeSwitcher } from './components/ThemeSwitcher';
 import { SettingsModal } from './components/Settings/SettingsModal';
 import { ContextMenu } from './components/ContextMenu';
@@ -9,6 +10,8 @@ import { NewWorkflowDialog } from './components/NewWorkflowDialog';
 import { PreviewModal } from './components/PreviewModal';
 import { CanvasArea } from './components/CanvasArea';
 import { ImageCropModal, ImageCropResult } from './components/ImageCropModal';
+import { VideoToolsModal, VideoClipExportItem, VideoFrameCaptureResult } from './components/VideoToolsModal';
+import { formatCompactSeconds } from './services/videoEditor';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { CanvasAssetPickerModal } from './components/CanvasAssetPickerModal';
 import { ProjectLauncher } from './components/ProjectLauncher';
@@ -20,6 +23,9 @@ import {
     buildModelsCatalog,
     canvasBridgeClient,
     dataUrlToFile,
+    estimateModelPriceForBridge,
+    fetchBalanceForBridge,
+    fetchLivePricingForBridge,
     serializeNodeForBridge,
     summarizeMediaValue,
 } from './services/canvasBridgeClient';
@@ -60,6 +66,30 @@ const loadInitialTheme = (): boolean => {
     return true;
 };
 
+const SESSION_ACTIVE_PROJECT_KEY = 'canvas_session_active_project_id_v1';
+
+const getSessionActiveProjectId = (): string | null => {
+    if (typeof window === 'undefined') return null;
+    try {
+        return window.sessionStorage.getItem(SESSION_ACTIVE_PROJECT_KEY) || null;
+    } catch {
+        return null;
+    }
+};
+
+const setSessionActiveProjectId = (projectId: string | null) => {
+    if (typeof window === 'undefined') return;
+    try {
+        if (projectId) {
+            window.sessionStorage.setItem(SESSION_ACTIVE_PROJECT_KEY, projectId);
+        } else {
+            window.sessionStorage.removeItem(SESSION_ACTIVE_PROJECT_KEY);
+        }
+    } catch {
+        // Ignore sessionStorage restrictions
+    }
+};
+
 const App: React.FC = () => {
     const [projects, setProjects] = useState<ProjectMeta[]>([]);
     const [isProjectsReady, setIsProjectsReady] = useState(false);
@@ -67,14 +97,32 @@ const App: React.FC = () => {
     const [lastOpenedProjectId, setLastOpenedProjectIdState] = useState<string | null>(() => getLastOpenedProjectId());
     const [isDark, setIsDark] = useState<boolean>(() => loadInitialTheme());
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+    const activeTasks = useSyncExternalStore(
+        backgroundTaskManager.subscribe,
+        backgroundTaskManager.getActiveTasksSnapshot,
+        backgroundTaskManager.getActiveTasksSnapshot
+    );
+    const activeTaskCountsByProject = useMemo(() => {
+        const counts: Record<string, number> = {};
+        for (const task of activeTasks) {
+            counts[task.projectId] = (counts[task.projectId] || 0) + 1;
+        }
+        return counts;
+    }, [activeTasks]);
 
     useEffect(() => {
         let cancelled = false;
         loadProjectsIndex()
             .then((list) => {
-                if (!cancelled) {
-                    setProjects(list);
+                if (cancelled) return;
+                setProjects(list);
+                const sessionProjectId = getSessionActiveProjectId();
+                if (sessionProjectId && list.some((p) => p.id === sessionProjectId)) {
+                    setActiveProjectId((prev) => prev ?? sessionProjectId);
+                } else if (sessionProjectId) {
+                    setSessionActiveProjectId(null);
                 }
+                void backgroundTaskManager.resumeAllPendingTasks(list.map((p) => p.id));
             })
             .catch((err) => {
                 console.warn('Failed to load projects index', err);
@@ -100,6 +148,7 @@ const App: React.FC = () => {
     const handleOpenProject = useCallback((projectId: string) => {
         setLastOpenedProjectId(projectId);
         setLastOpenedProjectIdState(projectId);
+        setSessionActiveProjectId(projectId);
         setActiveProjectId(projectId);
     }, []);
 
@@ -117,6 +166,7 @@ const App: React.FC = () => {
         if (options?.open !== false) {
             setLastOpenedProjectId(created.id);
             setLastOpenedProjectIdState(created.id);
+            setSessionActiveProjectId(created.id);
             setActiveProjectId(created.id);
         }
         return created;
@@ -143,9 +193,13 @@ const App: React.FC = () => {
     }, []);
 
     const handleDeleteProject = useCallback(async (id: string) => {
+        backgroundTaskManager.cancelProjectTasks(id);
         const nextList = await deleteProject(id);
         setProjects(nextList);
         setLastOpenedProjectIdState(getLastOpenedProjectId());
+        if (getSessionActiveProjectId() === id) {
+            setSessionActiveProjectId(null);
+        }
         setActiveProjectId((prev) => (prev === id ? null : prev));
     }, []);
 
@@ -164,6 +218,13 @@ const App: React.FC = () => {
         );
     }, []);
 
+    useEffect(() => {
+        backgroundTaskManager.setProjectMetaUpdatedListener(handleProjectMetaUpdated);
+        return () => {
+            backgroundTaskManager.setProjectMetaUpdatedListener(null);
+        };
+    }, [handleProjectMetaUpdated]);
+
     const handleSetProjectCover = useCallback(async (
         id: string,
         input: { type: 'image' | 'video'; src?: string; file?: File },
@@ -178,6 +239,7 @@ const App: React.FC = () => {
     }, []);
 
     const handleBackToProjects = useCallback(() => {
+        setSessionActiveProjectId(null);
         setActiveProjectId(null);
     }, []);
 
@@ -227,9 +289,13 @@ const App: React.FC = () => {
                     activeProject: state.activeProject,
                     isProjectsReady: state.isProjectsReady,
                     projectsCount: state.projects.length,
+                    activeBackgroundTasks: backgroundTaskManager.getActiveTasksSnapshot(),
                 };
             },
             'model.list': (params) => buildModelsCatalog(params.category),
+            'model.estimate_price': (params) => estimateModelPriceForBridge(params),
+            'model.live_pricing': (params) => fetchLivePricingForBridge(params),
+            'account.balance': (params) => fetchBalanceForBridge(params),
             'project.list': (params) => {
                 const includeCovers = Boolean(params.includeCovers);
                 const list = appBridgeStateRef.current.projects.map((item) => {
@@ -261,6 +327,7 @@ const App: React.FC = () => {
                 if (!projectId) throw new Error('projectId is required.');
                 const target = appBridgeStateRef.current.projects.find((p) => p.id === projectId);
                 if (!target) throw new Error(`Project not found: ${projectId}`);
+                await backgroundTaskManager.flushMountedSink();
                 appBridgeStateRef.current.handleOpenProject(projectId);
                 await canvasBridgeClient.waitForCanvasReady(projectId);
                 return { project: target, opened: true };
@@ -314,6 +381,7 @@ const App: React.FC = () => {
                     projects={projects}
                     isReady={isProjectsReady}
                     lastOpenedProjectId={lastOpenedProjectId}
+                    activeTaskCountsByProject={activeTaskCountsByProject}
                     isDark={isDark}
                     onToggleTheme={handleToggleTheme}
                     onOpenProject={handleOpenProject}
@@ -369,18 +437,21 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
     const initialTransformRef = useRef<CanvasTransform>({ x: 0, y: 0, k: 1 });
     const initialNodePositionsRef = useRef<Map<string, { x: number; y: number }>>(new Map());
     const connectionStartRef = useRef<{ nodeId: string; type: 'source' | 'target' } | null>(null);
+    const trySelectConnectionRef = useRef<((clientX: number, clientY: number) => boolean) | null>(null);
     const lastMousePosRef = useRef<Point>({ x: 0, y: 0 });
     const workflowInputRef = useRef<HTMLInputElement>(null);
     const assetInputRef = useRef<HTMLInputElement>(null);
     const replaceImageRef = useRef<HTMLInputElement>(null);
     const nodeToReplaceRef = useRef<string | null>(null);
+    const importTargetPosRef = useRef<Point | null>(null);
     const draggingNodesRef = useRef<Set<string>>(new Set());
     const touchStartRef = useRef<{ x: number; y: number; dist: number; centerX: number; centerY: number } | null>(null);
     const [assetPickerTargetNodeId, setAssetPickerTargetNodeId] = useState<string | null>(null);
     const [renderModeOverride, setRenderModeOverride] = useState<'AUTO' | 'FULL' | 'CULL'>('AUTO');
     const [draggingNodeIds, setDraggingNodeIds] = useState<Set<string>>(new Set());
     const [bulkConnectSourceIds, setBulkConnectSourceIds] = useState<Set<string> | null>(null);
-    const [cropTarget, setCropTarget] = useState<{ nodeId: string; source: string } | null>(null);
+    const [cropTarget, setCropTarget] = useState<{ nodeId: string; source: string; fallbackSource?: string } | null>(null);
+    const [videoToolTarget, setVideoToolTarget] = useState<{ nodeId: string; source: string; title: string; mode: 'clip' | 'frame' } | null>(null);
     const [isReturningToProjects, setIsReturningToProjects] = useState(false);
     const [isEditingProjectName, setIsEditingProjectName] = useState(false);
     const [editingProjectName, setEditingProjectName] = useState(project.name);
@@ -419,9 +490,24 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
         desktopPlatform, setDesktopPlatform,
         tempConnection, setTempConnection, suggestedNodes, setSuggestedNodes,
         isDark, isStorageHydrated, saveStatus, screenToWorld, updateNodeData,
-        markInteractionActivity, flushPendingPersist,
+        applyBackgroundNodeUpdate, markInteractionActivity, flushPendingPersist,
     } = canvasState;
     const sidebarNodesRef = useRef<NodeData[]>([]);
+
+    const activeTasks = useSyncExternalStore(
+        backgroundTaskManager.subscribe,
+        backgroundTaskManager.getActiveTasksSnapshot,
+        backgroundTaskManager.getActiveTasksSnapshot
+    );
+
+    useEffect(() => {
+        if (!isStorageHydrated) return;
+        return backgroundTaskManager.registerProjectSink({
+            projectId: project.id,
+            applyNodeUpdate: applyBackgroundNodeUpdate,
+            flushPendingPersist,
+        });
+    }, [project.id, isStorageHydrated, applyBackgroundNodeUpdate, flushPendingPersist]);
 
     // ========== Hooks ==========
     const connectionManager = useConnectionManager({
@@ -430,6 +516,7 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
     const { getInputImages, createConnection, createConnections, removeConnection } = connectionManager;
 
     const nodeOps = useNodeOperations({
+        projectId: project.id,
         nodes, setNodes, connections, setConnections, deletedNodes, setDeletedNodes,
         selectedNodeIds, setSelectedNodeIds, updateNodeData, markInteractionActivity, screenToWorld, getInputImages, containerRef,
     });
@@ -438,8 +525,12 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
     const handleCrop = useCallback((nodeId: string) => {
         const node = nodes.find(candidate => candidate.id === nodeId);
         const source = node?.originalImageSrc || node?.imageSrc;
+        const fallbackSource =
+            node?.originalImageSrc && node?.imageSrc && node.originalImageSrc !== node.imageSrc
+                ? node.imageSrc
+                : undefined;
         if (!node || !source) return;
-        setCropTarget({ nodeId, source });
+        setCropTarget({ nodeId, source, fallbackSource });
     }, [nodes]);
 
     const handleCropComplete = useCallback(async (result: ImageCropResult) => {
@@ -468,6 +559,82 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
         setCropTarget(null);
     }, [addNode, createDisplayImageSrc, cropTarget, nodes]);
 
+    const handleCanvasToolbarAction = useCallback((nodeId: string, action: string) => {
+        if (action === 'clip' || action === 'capture_frame') {
+            const node = nodes.find(candidate => candidate.id === nodeId);
+            if (!node?.videoSrc || node.isLoading) return;
+            setVideoToolTarget({
+                nodeId,
+                source: node.videoSrc,
+                title: node.title || '视频节点',
+                mode: action === 'clip' ? 'clip' : 'frame',
+            });
+            return;
+        }
+        handleToolbarAction(nodeId, action);
+    }, [handleToolbarAction, nodes]);
+
+    const handleVideoFrameCaptured = useCallback(async (result: VideoFrameCaptureResult) => {
+        if (!videoToolTarget) return;
+        const sourceNode = nodes.find(candidate => candidate.id === videoToolTarget.nodeId);
+        if (!sourceNode) throw new Error('源视频节点已不存在。');
+
+        const displaySrc = await createDisplayImageSrc(result.dataUrl);
+        const ratio = result.width / Math.max(1, result.height);
+        const maxWidth = sourceNode.width || 320;
+        const maxHeight = sourceNode.height || 240;
+        const width = ratio >= maxWidth / maxHeight ? maxWidth : Math.max(120, Math.round(maxHeight * ratio));
+        const height = ratio >= maxWidth / maxHeight ? Math.max(120, Math.round(maxWidth / ratio)) : maxHeight;
+        const gap = 40;
+
+        addNode(NodeType.ORIGINAL_IMAGE, sourceNode.x + sourceNode.width + gap, sourceNode.y, {
+            width,
+            height,
+            title: `${sourceNode.title}_截帧_${formatCompactSeconds(result.timestamp)}`,
+            aspectRatio: `${result.width}:${result.height}`,
+            imageSrc: displaySrc,
+            originalImageSrc: result.dataUrl,
+            outputArtifacts: [displaySrc],
+            outputOriginalArtifacts: [result.dataUrl],
+        });
+        setVideoToolTarget(null);
+    }, [addNode, createDisplayImageSrc, nodes, videoToolTarget]);
+
+    const handleVideoClipsExported = useCallback(async (items: VideoClipExportItem[]) => {
+        if (!videoToolTarget) return;
+        const sourceNode = nodes.find(candidate => candidate.id === videoToolTarget.nodeId);
+        if (!sourceNode) throw new Error('源视频节点已不存在。');
+
+        const gapX = 40;
+        const gapY = 70;
+        const maxWidth = sourceNode.width || 400 * (16 / 9);
+        const maxHeight = sourceNode.height || 400;
+
+        items.forEach((clip, idx) => {
+            const ratio = clip.width / Math.max(1, clip.height);
+            const width = ratio >= maxWidth / maxHeight ? maxWidth : Math.max(160, Math.round(maxHeight * ratio));
+            const height = ratio >= maxWidth / maxHeight ? Math.max(120, Math.round(maxWidth / ratio)) : maxHeight;
+
+            addNode(
+                NodeType.TEXT_TO_VIDEO,
+                sourceNode.x + sourceNode.width + gapX,
+                sourceNode.y + idx * (height + gapY),
+                {
+                    width,
+                    height,
+                    title: items.length > 1 ? `${sourceNode.title}_片段${idx + 1}` : `${sourceNode.title}_剪辑`,
+                    aspectRatio: sourceNode.aspectRatio || '16:9',
+                    resolution: sourceNode.resolution || '720p',
+                    duration: sourceNode.duration || `${Math.max(1, Math.round(clip.duration))}s`,
+                    model: sourceNode.model,
+                    videoSrc: clip.dataUrl,
+                    outputArtifacts: [clip.dataUrl],
+                }
+            );
+        });
+        setVideoToolTarget(null);
+    }, [addNode, nodes, videoToolTarget]);
+
     const grouping = useGrouping({
         nodes, setNodes, selectedNodeIds, setSelectedNodeIds, nextGroupColor, setNextGroupColor, setShowColorPicker,
     });
@@ -487,6 +654,7 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
         showNewWorkflowDialog, setShowNewWorkflowDialog, isSettingsOpen, setIsSettingsOpen,
         showColorPicker, setShowColorPicker, performCopy, handleAlign, handleGroupSelection,
         bulkConnectSourceIds, setBulkConnectSourceIds,
+        isModalOpen: Boolean(cropTarget || videoToolTarget || assetPickerTargetNodeId),
     });
 
     const triggerReplaceImage = (nodeId: string) => {
@@ -516,7 +684,32 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
 
     const handleSidebarLoadWorkflow = useCallback(() => workflowInputRef.current?.click(), []);
     const handleSidebarNewWorkflow = useCallback(() => setShowNewWorkflowDialog(true), []);
-    const handleSidebarImportAsset = useCallback(() => assetInputRef.current?.click(), []);
+    const handleSidebarImportAsset = useCallback(() => {
+        importTargetPosRef.current = null;
+        assetInputRef.current?.click();
+    }, []);
+    const handleContextUploadMedia = useCallback((pos: { x: number; y: number }) => {
+        importTargetPosRef.current = pos;
+        assetInputRef.current?.click();
+    }, []);
+    const handleContextAutoLayout = useCallback(() => {
+        const layout = computeAutoLayout(nodes, connections);
+        if (layout.movedCount > 0 || layout.updatedGroupsCount > 0) {
+            setNodes((prev) =>
+                prev.map((node) => {
+                    const nextPos = layout.positions.get(node.id);
+                    if (nextPos) {
+                        return { ...node, x: nextPos.x, y: nextPos.y };
+                    }
+                    const nextGroup = layout.groupUpdates.get(node.id);
+                    if (nextGroup) {
+                        return { ...node, ...nextGroup };
+                    }
+                    return node;
+                })
+            );
+        }
+    }, [nodes, connections, setNodes]);
     const handleSidebarOpenSettings = useCallback(() => setIsSettingsOpen(true), []);
     const handleSidebarToggleDesktop = useCallback(() => {
         setDesktopPlatform(prev => prev === 'WIN' ? 'MAC' : 'WIN');
@@ -526,8 +719,8 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
     const handlers = useCanvasHandlers({
         refs: {
             containerRef, dragStartRef, initialTransformRef, initialNodePositionsRef,
-            connectionStartRef, lastMousePosRef,
-            replaceImageRef, nodeToReplaceRef, draggingNodesRef, touchStartRef, spacePressed,
+            connectionStartRef, trySelectConnectionRef, lastMousePosRef,
+            replaceImageRef, nodeToReplaceRef, importTargetPosRef, draggingNodesRef, touchStartRef, spacePressed,
         },
         state: {
             nodes, deletedNodes, connections, transform, selectedNodeIds, selectedConnectionId, dragMode,
@@ -745,6 +938,7 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
                     nodeCount: s.nodes.length,
                     connectionCount: s.connections.length,
                     selectedNodeIds: Array.from(s.selectedNodeIds),
+                    activeBackgroundTasks: backgroundTaskManager.getActiveTasksSnapshot(),
                 };
             },
             'canvas.get_graph': (params) => {
@@ -1081,7 +1275,7 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
 
     // ========== Render ==========
     return (
-        <div className="w-full h-screen overflow-hidden flex relative font-sans text-gray-800">
+        <div className="w-full h-screen overflow-hidden overscroll-none touch-none flex relative font-sans text-gray-800">
             <ThemeSwitcher isDark={isDark} onToggle={handleThemeToggle} />
 
             {/* Top-left floating Project Header Pill */}
@@ -1168,6 +1362,22 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
                     />
                     <span>{saveStatus === 'saving' ? '保存中' : '已保存'}</span>
                 </div>
+
+                {activeTasks.length > 0 && (
+                    <div
+                        className={`hidden md:flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-medium border ${
+                            isDark
+                                ? 'bg-lime-500/10 border-lime-500/30 text-lime-300'
+                                : 'bg-lime-50 border-lime-200 text-lime-700'
+                        }`}
+                        title={activeTasks
+                            .map((t) => `${t.model || t.kind}${t.taskId ? ` (${t.taskId})` : ''}${t.resumed ? ' [已恢复]' : ''}`)
+                            .join('\n')}
+                    >
+                        <Icons.Loader2 size={11} className="animate-spin shrink-0" />
+                        <span>{activeTasks.length} 任务轮询中</span>
+                    </div>
+                )}
             </div>
 
             <Sidebar
@@ -1204,7 +1414,7 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
             )}
 
             <input type="file" ref={workflowInputRef} hidden accept=".aistudio-flow,.json" onChange={handlers.handleLoadWorkflow} />
-            <input type="file" ref={assetInputRef} hidden accept="image/*" onChange={handlers.handleImportAsset} />
+            <input type="file" ref={assetInputRef} hidden accept="image/*,video/*,audio/*" multiple onChange={handlers.handleImportAsset} />
             <input type="file" ref={replaceImageRef} hidden accept="image/*" onChange={handlers.handleReplaceImage} />
 
             <ErrorBoundary
@@ -1226,6 +1436,7 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
             <CanvasArea
                 containerRef={containerRef}
                 connectionStartRef={connectionStartRef}
+                trySelectConnectionRef={trySelectConnectionRef}
                 nodes={nodes}
                 visibleNodes={renderedNodes}
                 visibleConnections={renderedConnections}
@@ -1252,7 +1463,7 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
                 handleCrop={handleCrop}
                 handleMaximize={handleMaximize}
                 handleDownload={handleDownload}
-                handleToolbarAction={handleToolbarAction}
+                handleToolbarAction={handleCanvasToolbarAction}
                 handleUpload={triggerReplaceImage}
                 deleteNode={deleteNode}
                 setPreviewMedia={setPreviewMedia}
@@ -1306,6 +1517,8 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
                     onReplaceImage={triggerReplaceImage}
                     onCopyImageData={copyImageToClipboard}
                     onAddNode={addNode}
+                    onUploadMedia={handleContextUploadMedia}
+                    onAutoLayout={handleContextAutoLayout}
                     hasCopiedData={!!internalClipboard}
                 />
             )}
@@ -1337,9 +1550,22 @@ const CanvasWithSidebar: React.FC<CanvasWithSidebarProps> = ({
             {cropTarget && (
                 <ImageCropModal
                     source={cropTarget.source}
+                    fallbackSource={cropTarget.fallbackSource}
                     isDark={isDark}
                     onCancel={() => setCropTarget(null)}
                     onConfirm={handleCropComplete}
+                />
+            )}
+
+            {videoToolTarget && (
+                <VideoToolsModal
+                    source={videoToolTarget.source}
+                    title={videoToolTarget.title}
+                    initialMode={videoToolTarget.mode}
+                    isDark={isDark}
+                    onCancel={() => setVideoToolTarget(null)}
+                    onConfirmFrame={handleVideoFrameCaptured}
+                    onConfirmClips={handleVideoClipsExported}
                 />
             )}
 

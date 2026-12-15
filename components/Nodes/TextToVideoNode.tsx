@@ -6,7 +6,14 @@ import { getModelConfig, MODEL_REGISTRY } from '../../services/geminiService';
 import { VIDEO_HANDLERS } from '../../services/mode/video/configurations';
 import { getVideoConstraints, getAutoCorrectedVideoSettings } from '../../services/mode/video/rules';
 import { getPublishedVideoPriceEstimate, probeReferenceVideoTotalSeconds } from '../../services/mode/video/pricing';
-import { HAPPYWAN_MO_MODEL_ID } from '../../services/mode/video/happywan';
+import {
+    computeLivePriceEstimate,
+    fetchLivePricingCatalog,
+    getCachedLiveCatalogGroup,
+    getCachedLiveModelPricing,
+    resolveEffectivePricingModelId,
+} from '../../services/mode/livePricing';
+import { HAPPYWAN_MO_MODEL_ID, resolveHappyWanEffectiveModelId } from '../../services/mode/video/happywan';
 import { LocalEditableTitle, LocalMediaStack, LoadingOverlay } from './Shared/LocalNodeComponents';
 import { ModelPickerPopover } from './Shared/ModelPickerPopover';
 import { VideoParamsPopover, BatchCountPopover, ReferenceInputStrip } from './Shared/NodeParamPopover';
@@ -19,6 +26,11 @@ const videoToolbarItems = [
     { id: 'all_reference', label: 'All Ref', icon: Icons.Layers },
     { id: 'region', label: 'Region', icon: Icons.Scan },
     { id: 'camera', label: 'Camera', icon: Icons.Camera }
+];
+
+const videoActionItems = [
+    { id: 'clip', label: '剪辑', icon: Icons.Scissors },
+    { id: 'capture_frame', label: '截帧', icon: Icons.Aperture }
 ];
 
 const GROK_MODEL_SET = new Set(['Grok video 3', 'Grok Video']);
@@ -284,9 +296,13 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
         () => (currentModel === 'HappyWan' ? getModelConfig('HappyWan') : null),
         [currentModel, configVersion]
     );
+    const effectiveHappyWanModelId = useMemo(
+        () => (currentModel === 'HappyWan' ? resolveHappyWanEffectiveModelId(happyWanPricingConfig?.modelId, data.duration) : ''),
+        [currentModel, happyWanPricingConfig?.modelId, data.duration]
+    );
 
     useEffect(() => {
-        if (currentModel !== 'HappyWan' || !hasVideoInput || happyWanPricingConfig?.modelId === HAPPYWAN_MO_MODEL_ID) {
+        if (currentModel !== 'HappyWan' || !hasVideoInput || effectiveHappyWanModelId === HAPPYWAN_MO_MODEL_ID) {
             setRefVideoTotalSeconds(null);
             return;
         }
@@ -299,13 +315,77 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
         return () => {
             cancelled = true;
         };
-    }, [currentModel, happyWanPricingConfig?.modelId, hasVideoInput, videoUrlsKey]);
+    }, [currentModel, effectiveHappyWanModelId, hasVideoInput, videoUrlsKey]);
+
+    const [livePricingVersion, setLivePricingVersion] = useState(0);
+    const [isRefreshingPrice, setIsRefreshingPrice] = useState(false);
+
+    useEffect(() => {
+        const handleLivePricingUpdate = () => setLivePricingVersion((v) => v + 1);
+        window.addEventListener('livePricingUpdated', handleLivePricingUpdate);
+        return () => window.removeEventListener('livePricingUpdated', handleLivePricingUpdate);
+    }, []);
+
+    const currentModelConfig = useMemo(
+        () => getModelConfig(currentModel),
+        [currentModel, configVersion]
+    );
+    const effectivePricingModelId = useMemo(
+        () =>
+            resolveEffectivePricingModelId(currentModel, currentModelConfig, {
+                duration: data.duration,
+                hasVideoInput,
+            }),
+        [currentModel, currentModelConfig, data.duration, hasVideoInput]
+    );
+
+    useEffect(() => {
+        if (!isSelectedAndStable || !showControls) return;
+        const baseUrl = currentModelConfig?.baseUrl?.trim();
+        const apiKey = currentModelConfig?.key?.trim();
+        if (!baseUrl || !apiKey) return;
+        void fetchLivePricingCatalog(baseUrl, apiKey, { capability: 'video' }).catch(() => undefined);
+    }, [isSelectedAndStable, showControls, currentModelConfig?.baseUrl, currentModelConfig?.key]);
+
+    const handleRefreshLivePrice = useCallback(async () => {
+        const baseUrl = currentModelConfig?.baseUrl?.trim();
+        const apiKey = currentModelConfig?.key?.trim();
+        if (!baseUrl || !apiKey || isRefreshingPrice) return;
+        setIsRefreshingPrice(true);
+        try {
+            await fetchLivePricingCatalog(baseUrl, apiKey, { capability: 'video', forceRefresh: true });
+        } catch {
+            // Keep existing fallback price silently if provider does not support /v1/pricing
+        } finally {
+            setIsRefreshingPrice(false);
+        }
+    }, [currentModelConfig?.baseUrl, currentModelConfig?.key, isRefreshingPrice]);
 
     const priceEstimate = useMemo(
-        () =>
-            getPublishedVideoPriceEstimate({
+        () => {
+            const liveItem = getCachedLiveModelPricing(
+                currentModelConfig?.baseUrl || '',
+                currentModelConfig?.key || '',
+                effectivePricingModelId,
+            );
+            const liveEstimate = computeLivePriceEstimate(liveItem, {
+                resolution: displayResValue || '720p',
+                duration: data.duration,
+                count: data.count || 1,
+                hasVideoInput,
+                totalRefVideoSeconds: refVideoTotalSeconds,
+                group: getCachedLiveCatalogGroup(
+                    currentModelConfig?.baseUrl || '',
+                    currentModelConfig?.key || '',
+                    effectivePricingModelId,
+                ),
+            });
+            if (liveEstimate) return liveEstimate;
+
+            return getPublishedVideoPriceEstimate({
                 modelName: currentModel,
                 resolution: displayResValue || '720p',
+                duration: data.duration,
                 count: data.count || 1,
                 hasVideoInput,
                 totalRefVideoSeconds: refVideoTotalSeconds,
@@ -313,8 +393,23 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
                 sd25ModelId: sd25PricingConfig?.modelId,
                 sd25FallbackEnabled: sd25PricingConfig?.fallbackEnabled,
                 happyWanModelId: happyWanPricingConfig?.modelId,
-            }),
-        [currentModel, displayResValue, data.count, hasVideoInput, refVideoTotalSeconds, happyWanPricingConfig, sd20PricingConfig, sd25PricingConfig]
+            });
+        },
+        [
+            currentModel,
+            currentModelConfig?.baseUrl,
+            currentModelConfig?.key,
+            effectivePricingModelId,
+            livePricingVersion,
+            displayResValue,
+            data.duration,
+            data.count,
+            hasVideoInput,
+            refVideoTotalSeconds,
+            happyWanPricingConfig,
+            sd20PricingConfig,
+            sd25PricingConfig,
+        ]
     );
 
     useEffect(() => {
@@ -358,7 +453,7 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
       <>
         {isSelectedAndStable && showControls && (
             <div className="absolute bottom-full left-0 w-full mb-12 flex items-center px-1 pointer-events-auto animate-in slide-in-from-bottom-2 fade-in duration-200" data-interactive="true">
-               <div className={`flex items-center gap-1 border rounded-lg p-1 shadow-xl backdrop-blur-md ${toolbarBg}`}>
+               <div className={`flex items-center gap-1 border rounded-lg p-1 shadow-xl backdrop-blur-md whitespace-nowrap ${toolbarBg}`}>
                    {videoToolbarItems.map(item => {
                        const isDisabled = item.id === 'start_end' && isStartEndDisabled;
                        const itemBaseClass = `flex items-center gap-1.5 px-2 py-1 rounded-md transition-all border border-transparent`;
@@ -366,6 +461,29 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
                        return (
                            <div key={item.id} className={`${itemBaseClass} ${itemStateClass}`} onClick={(e) => { e.stopPropagation(); if (!isDisabled) onToolbarAction?.(data.id, item.id); }} onTouchEnd={(e) => { if (!isDisabled) { e.preventDefault(); e.stopPropagation(); onToolbarAction?.(data.id, item.id); } }} data-interactive="true">
                                <item.icon size={11} /><span className="text-[10px] font-bold">{item.label}</span>
+                           </div>
+                       );
+                   })}
+                   <div className={`w-px h-3.5 mx-0.5 ${isDark ? 'bg-zinc-700' : 'bg-gray-200'}`} />
+                   {videoActionItems.map(item => {
+                       const isDisabled = !hasResult;
+                       const actionTitle = item.id === 'clip'
+                           ? (hasResult ? '剪辑分段，输出为新视频节点' : '请先生成或导入视频')
+                           : (hasResult ? '选取一帧画面，输出为图片节点' : '请先生成或导入视频');
+                       const itemBaseClass = `flex items-center gap-1.5 px-2 py-1 rounded-md transition-all border border-transparent`;
+                       const itemStateClass = isDisabled
+                           ? (isDark ? 'text-zinc-600 cursor-not-allowed opacity-50' : 'text-gray-300 cursor-not-allowed opacity-50')
+                           : `${inactiveToolbarItemClass} cursor-pointer`;
+                       return (
+                           <div
+                               key={item.id}
+                               title={actionTitle}
+                               className={`${itemBaseClass} ${itemStateClass}`}
+                               onClick={(e) => { e.stopPropagation(); if (!isDisabled) onToolbarAction?.(data.id, item.id); }}
+                               onTouchEnd={(e) => { if (!isDisabled) { e.preventDefault(); e.stopPropagation(); onToolbarAction?.(data.id, item.id); } }}
+                               data-interactive="true"
+                           >
+                               <item.icon size={11} /><span className="text-[10px] font-bold whitespace-nowrap">{item.label}</span>
                            </div>
                        );
                    })}
@@ -464,6 +582,15 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
                            </div>
 
                            <div className="flex items-center gap-1.5 shrink-0" data-interactive="true">
+                               <span
+                                   title={`当前输入字数：${promptDraft.length} 字`}
+                                   className={`h-11 px-2 flex items-center text-[13px] font-medium tabular-nums select-none whitespace-nowrap shrink-0 ${
+                                       isDark ? 'text-zinc-500' : 'text-gray-400'
+                                   }`}
+                               >
+                                   {promptDraft.length} 字
+                               </span>
+                               <div className={`w-px h-4 shrink-0 ${dividerColor}`} />
                                <BatchCountPopover
                                    count={data.count || 1}
                                    onChange={(val) => applyImmediateNodeUpdates({ count: val })}
@@ -493,17 +620,26 @@ export const TextToVideoNode: React.FC<TextToVideoNodeProps> = ({
                                    </button>
                                )}
                                {priceEstimate && (
-                                   <div
+                                   <button
+                                       type="button"
+                                       onClick={() => void handleRefreshLivePrice()}
                                        title={priceEstimate.tooltip}
                                        data-interactive="true"
-                                       className={`h-11 px-3 rounded-full border flex items-center gap-1 text-[13px] font-semibold tabular-nums select-none shrink-0 ${
+                                       className={`h-11 px-3 rounded-full border flex items-center gap-1.5 text-[13px] font-semibold tabular-nums select-none shrink-0 transition-colors ${
                                            isDark
-                                               ? 'bg-white/[0.04] border-white/[0.08] text-zinc-200'
-                                               : 'bg-lime-50/90 border-lime-200/90 text-zinc-800'
+                                               ? 'bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-zinc-200'
+                                               : 'bg-lime-50/90 hover:bg-lime-100 border-lime-200/90 text-zinc-800'
                                        }`}
                                    >
+                                       {isRefreshingPrice ? (
+                                           <Icons.Loader2 size={12} className="animate-spin opacity-75" />
+                                       ) : (
+                                           'isLive' in priceEstimate && priceEstimate.isLive && (
+                                               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                                           )
+                                       )}
                                        <span className={isDark ? 'text-lime-400' : 'text-lime-700'}>{priceEstimate.displayText}</span>
-                                   </div>
+                                   </button>
                                )}
                                <button 
                                    onClick={(e) => { 

@@ -464,13 +464,24 @@ export const useCanvasState = ({ projectId, initialIsDark, onProjectMetaUpdated 
         return () => clearTimeout(handler);
     }, [transform, isStorageHydrated, dragMode, persistTransformOnly]);
 
-    // Flush pending changes when tab is hidden or page is refreshed
+    // Flush pending changes when tab is hidden, refreshed, or project unmounts
     const flushPendingPersist = useCallback(async () => {
         clearScheduledHeavyPersist();
+        pendingHeavyPersistRef.current = false;
         if (isStorageHydratedRef.current) {
             persistCanvasState(latestCanvasSnapshotRef.current);
         }
         await indexedDbSaveQueueRef.current.catch(() => undefined);
+    }, [clearScheduledHeavyPersist, persistCanvasState]);
+
+    useEffect(() => {
+        return () => {
+            clearScheduledHeavyPersist();
+            if (pendingHeavyPersistRef.current && isStorageHydratedRef.current) {
+                pendingHeavyPersistRef.current = false;
+                persistCanvasState(latestCanvasSnapshotRef.current);
+            }
+        };
     }, [clearScheduledHeavyPersist, persistCanvasState]);
 
     useEffect(() => {
@@ -549,6 +560,46 @@ export const useCanvasState = ({ projectId, initialIsDark, onProjectMetaUpdated 
             return changed ? next : prev;
         });
     }, [markInteractionActivity]);
+
+    // Apply an authoritative node update from BackgroundTaskManager (e.g. pendingTask created / finished)
+    const applyBackgroundNodeUpdate = useCallback((
+        nodeId: string,
+        updater: (node: NodeData) => NodeData,
+        options?: { persistImmediately?: boolean }
+    ): boolean => {
+        if (!isStorageHydratedRef.current) return false;
+        let updated = false;
+        const currentNodes = latestCanvasSnapshotRef.current.nodes;
+        const nextNodes = currentNodes.map((node) => {
+            if (node.id !== nodeId) return node;
+            const next = updater(node);
+            if (next !== node) updated = true;
+            return next;
+        });
+        if (!updated) return false;
+
+        const nextSnapshot = {
+            ...latestCanvasSnapshotRef.current,
+            nodes: nextNodes,
+        };
+        latestCanvasSnapshotRef.current = nextSnapshot;
+        lastHeavyPersistRef.current = {
+            nodes: nextNodes,
+            connections: nextSnapshot.connections,
+            canvasBg: nextSnapshot.canvasBg,
+            deletedNodes: nextSnapshot.deletedNodes,
+        };
+        setNodes(nextNodes);
+
+        if (options?.persistImmediately) {
+            clearScheduledHeavyPersist();
+            pendingHeavyPersistRef.current = false;
+            persistCanvasState(nextSnapshot);
+        } else {
+            scheduleHeavyPersist(nextSnapshot);
+        }
+        return true;
+    }, [clearScheduledHeavyPersist, persistCanvasState, scheduleHeavyPersist]);
 
     const nodeById = useMemo(() => {
         const map = new Map<string, NodeData>();
@@ -917,7 +968,7 @@ export const useCanvasState = ({ projectId, initialIsDark, onProjectMetaUpdated 
 
     // Calculate visible connections
     const visibleConnections = useMemo(() => {
-        if (viewportSize.width === 0 || viewportSize.height === 0) return connections;
+        if (viewportSize.width === 0 || viewportSize.height === 0 || connections.length <= 2000) return connections;
 
         const cullBufferWorld = Math.max(
             MIN_PRELOAD_NODE_BUFFER_WORLD,
@@ -1012,6 +1063,7 @@ export const useCanvasState = ({ projectId, initialIsDark, onProjectMetaUpdated 
         // Utils
         screenToWorld,
         updateNodeData,
+        applyBackgroundNodeUpdate,
         markInteractionActivity,
         flushPendingPersist,
     };

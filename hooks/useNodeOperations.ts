@@ -1,69 +1,27 @@
 import { useCallback, useRef } from 'react';
 import { NodeData, Connection, NodeInputMedia, NodeType } from '../types';
-import { generateCreativeDescription, generateImage, generateVideo } from '../services/geminiService';
-import { reportLocalDevFailure, normalizeErrorForLocalLog } from '../services/localDevLogger';
+import { backgroundTaskManager } from '../services/backgroundTaskManager';
+import { formatErrorMessage } from '../services/mediaUtils';
 import { extractAudioWaveform } from '../services/audioWaveform';
 import { isTemporaryAudioUrlUsable, uploadAudioToTmpFiles } from '../services/tmpFilesAudio';
-import { isSupportedCanvasAudioFile } from '../services/mode/video/sd2Assets';
+import { isSupportedCanvasAudioFile, uploadImageSourceToImgbb } from '../services/mode/video/sd2Assets';
+import {
+    isPublicHttps443MediaUrl,
+    isSignedUrlExpiredByQuery,
+    isTemporaryHostedUrl,
+    probeRemoteMediaUrl,
+} from '../services/mediaFreshness';
 import { findNonOverlappingPosition } from '../services/canvasLayout';
+import { emitNodeSpawnRipple } from '../components/NodeSpawnRippleLayer';
+
+export { createDisplayImageSrc } from '../services/mediaUtils';
 
 const DEFAULT_NODE_WIDTH = 320;
 const DEFAULT_NODE_HEIGHT = 240;
-const MAX_DISPLAY_IMAGE_SIDE = 720;
 export const AUDIO_NODE_WIDTH = 400;
 export const AUDIO_NODE_HEIGHT = 225;
 
 const generateId = () => Math.random().toString(36).substr(2, 9);
-
-const formatErrorMessage = (error: unknown): string => {
-    if (error instanceof Error && error.message) {
-        return error.message;
-    }
-
-    if (typeof error === 'string' && error.trim()) {
-        return error;
-    }
-
-    if (error && typeof error === 'object') {
-        const e = error as any;
-        const type = e.type || e.error?.type || e.name;
-        const code = e.code || e.error?.code || e.status;
-        const message = e.message || e.error?.message || e.fail_reason || e.detail || e.msg;
-
-        const parts: string[] = [];
-        if (type) parts.push(`[${type}]`);
-        if (code) parts.push(`(${code})`);
-        if (message) parts.push(String(message));
-
-        if (parts.length > 0) {
-            return parts.join(' ');
-        }
-
-        try {
-            return JSON.stringify(error);
-        } catch (_err) {
-            // no-op
-        }
-    }
-
-    return 'Unknown error';
-};
-
-const mergeArtifacts = (newResults: string[], existingArtifacts: string[], currentPrimary?: string): string[] => {
-    const merged: string[] = [];
-    const seen = new Set<string>();
-    const append = (value?: string) => {
-        if (!value || seen.has(value)) return;
-        seen.add(value);
-        merged.push(value);
-    };
-
-    newResults.forEach(append);
-    append(currentPrimary);
-    existingArtifacts.forEach(append);
-
-    return merged;
-};
 
 // Helper for resizing imported media constraints
 export const calculateImportDimensions = (naturalWidth: number, naturalHeight: number) => {
@@ -86,69 +44,8 @@ export const calculateImportDimensions = (naturalWidth: number, naturalHeight: n
     return { width, height, ratio };
 };
 
-export const createDisplayImageSrc = async (source: string, maxSide: number = MAX_DISPLAY_IMAGE_SIDE): Promise<string> => {
-    if (!source) return source;
-
-    return new Promise((resolve) => {
-        const img = new Image();
-
-        if (/^https?:\/\//i.test(source)) {
-            img.crossOrigin = 'anonymous';
-        }
-
-        img.onload = () => {
-            const naturalWidth = img.naturalWidth || img.width || 0;
-            const naturalHeight = img.naturalHeight || img.height || 0;
-
-            if (naturalWidth <= 0 || naturalHeight <= 0) {
-                resolve(source);
-                return;
-            }
-
-            const longestSide = Math.max(naturalWidth, naturalHeight);
-            if (longestSide <= maxSide) {
-                resolve(source);
-                return;
-            }
-
-            const scale = maxSide / longestSide;
-            const width = Math.max(1, Math.round(naturalWidth * scale));
-            const height = Math.max(1, Math.round(naturalHeight * scale));
-
-            const canvas = document.createElement('canvas');
-            canvas.width = width;
-            canvas.height = height;
-
-            const ctx = canvas.getContext('2d');
-            if (!ctx) {
-                resolve(source);
-                return;
-            }
-
-            ctx.imageSmoothingEnabled = true;
-            ctx.imageSmoothingQuality = 'high';
-            ctx.drawImage(img, 0, 0, width, height);
-
-            try {
-                let preview = canvas.toDataURL('image/webp', 0.82);
-                if (!preview || preview === 'data:,') {
-                    preview = canvas.toDataURL('image/jpeg', 0.85);
-                }
-                if (!preview || preview === 'data:,') {
-                    preview = canvas.toDataURL('image/png');
-                }
-                resolve(preview && preview !== 'data:,' ? preview : source);
-            } catch (_err) {
-                resolve(source);
-            }
-        };
-
-        img.onerror = () => resolve(source);
-        img.src = source;
-    });
-};
-
 interface UseNodeOperationsProps {
+    projectId: string;
     nodes: NodeData[];
     setNodes: React.Dispatch<React.SetStateAction<NodeData[]>>;
     connections: Connection[];
@@ -165,6 +62,7 @@ interface UseNodeOperationsProps {
 }
 
 export const useNodeOperations = ({
+    projectId,
     nodes,
     setNodes,
     connections,
@@ -179,7 +77,6 @@ export const useNodeOperations = ({
     getInputImages,
     containerRef,
 }: UseNodeOperationsProps) => {
-    const generatingNodeIdsRef = useRef<Set<string>>(new Set());
     const selectNodeRafRef = useRef<number | null>(null);
     const nodesRef = useRef(nodes);
     nodesRef.current = nodes;
@@ -273,6 +170,14 @@ export const useNodeOperations = ({
         
         nodesRef.current = [...nodesRef.current, newNode];
         setNodes(prev => [...prev, newNode]);
+        if (type !== NodeType.GROUP) {
+            emitNodeSpawnRipple({
+                x: newNode.x,
+                y: newNode.y,
+                width: newNode.width,
+                height: newNode.height,
+            });
+        }
         selectNodeRafRef.current = window.requestAnimationFrame(() => {
             selectNodeRafRef.current = null;
             setSelectedNodeIds(new Set([newNode.id]));
@@ -307,71 +212,265 @@ export const useNodeOperations = ({
     }, [addNode, updateNodeData]);
 
     const deleteNode = useCallback((id: string) => {
+        backgroundTaskManager.cancelNodeTask(projectId, id);
         const node = nodesRef.current.find(n => n.id === id);
         if (node && (node.imageSrc || node.originalImageSrc || node.videoSrc || node.audioSrc || node.audioFile)) {
             setDeletedNodes(prev => [...prev, node]);
         }
         setNodes(prev => prev.filter(n => n.id !== id));
         setConnections(prev => prev.filter(c => c.sourceId !== id && c.targetId !== id));
-    }, [setNodes, setConnections, setDeletedNodes]);
+    }, [projectId, setNodes, setConnections, setDeletedNodes]);
 
     const prepareVideoInputs = useCallback(async (inputs: NodeInputMedia[]): Promise<NodeInputMedia[]> => {
-        const uploadByFile = new Map<File, Promise<{ url: string; expiresAt: number }>>();
+        const uploadAudioByBlob = new Map<Blob, Promise<{ url: string; expiresAt: number }>>();
+        const uploadImageBySource = new Map<string, Promise<string>>();
+        const uploadVideoByKey = new Map<string, Promise<{ url: string; expiresAt: number }>>();
+
+        const inferExtFromMime = (mime: string, kind: 'audio' | 'video'): string => {
+            const lower = String(mime || '').toLowerCase();
+            if (kind === 'video') {
+                if (lower.includes('webm')) return 'webm';
+                if (lower.includes('quicktime') || lower.includes('mov')) return 'mov';
+                if (lower.includes('matroska') || lower.includes('mkv')) return 'mkv';
+                return 'mp4';
+            }
+            if (lower.includes('wav')) return 'wav';
+            if (lower.includes('flac')) return 'flac';
+            if (lower.includes('ogg')) return 'ogg';
+            if (lower.includes('aac')) return 'aac';
+            if (lower.includes('mp4') || lower.includes('m4a')) return 'm4a';
+            return 'mp3';
+        };
+
+        const fetchUrlAsFile = async (
+            sourceUrl: string,
+            kind: 'audio' | 'video',
+            fallbackBaseName: string,
+            useVideoProxy = false
+        ): Promise<File> => {
+            const target = useVideoProxy && /^https?:\/\//i.test(sourceUrl)
+                ? `/__video_proxy?url=${encodeURIComponent(sourceUrl)}`
+                : sourceUrl;
+            const response = await fetch(target);
+            if (!response.ok) {
+                throw new Error(`Failed to read ${kind} source (${response.status}).`);
+            }
+            const blob = await response.blob();
+            const fallbackMime = kind === 'video' ? 'video/mp4' : 'audio/mpeg';
+            const mime = blob.type || fallbackMime;
+            const ext = inferExtFromMime(mime, kind);
+            const hasExt = /\.[a-z0-9]{2,5}$/i.test(fallbackBaseName);
+            const fileName = hasExt ? fallbackBaseName : `${fallbackBaseName}.${ext}`;
+            return new File([blob], fileName, { type: mime });
+        };
+
+        const findLocalImageFallback = (sourceNode: NodeData | undefined, excludeUrl: string): string | null => {
+            if (!sourceNode) return null;
+            const isLocalImage = (candidate?: string): candidate is string =>
+                !!candidate && (candidate.startsWith('data:image/') || candidate.startsWith('blob:'));
+
+            if (isLocalImage(sourceNode.imageSrc)) return sourceNode.imageSrc;
+
+            const artifactLists = [sourceNode.outputOriginalArtifacts, sourceNode.outputArtifacts];
+            for (const list of artifactLists) {
+                if (!Array.isArray(list)) continue;
+                const found = list.find((item) => isLocalImage(item));
+                if (found) return found;
+            }
+
+            if (sourceNode.imageSrc && sourceNode.imageSrc !== excludeUrl && /^https?:\/\//i.test(sourceNode.imageSrc)) {
+                return sourceNode.imageSrc;
+            }
+            return null;
+        };
+
+        const findLocalVideoFallback = (sourceNode: NodeData | undefined): string | null => {
+            if (!sourceNode) return null;
+            const isLocalVideo = (candidate?: string): candidate is string =>
+                !!candidate && (candidate.startsWith('data:video/') || candidate.startsWith('blob:'));
+
+            if (isLocalVideo(sourceNode.videoSrc)) return sourceNode.videoSrc;
+
+            const artifactLists = [sourceNode.outputOriginalArtifacts, sourceNode.outputArtifacts];
+            for (const list of artifactLists) {
+                if (!Array.isArray(list)) continue;
+                const found = list.find((item) => isLocalVideo(item));
+                if (found) return found;
+            }
+            return null;
+        };
 
         return await Promise.all(inputs.map(async (input) => {
-            if (!input.isAudio) return input;
-
             const sourceNode = input.sourceNodeId
                 ? nodesRef.current.find(candidate => candidate.id === input.sourceNodeId)
                 : undefined;
-            const cachedUrl = sourceNode?.audioSrc || (/^https?:\/\//i.test(input.src) ? input.src : undefined);
-            const cachedExpiresAt = sourceNode?.audioUrlExpiresAt ?? input.audioUrlExpiresAt;
-            if (isTemporaryAudioUrlUsable(cachedUrl, cachedExpiresAt)) {
-                return { ...input, src: cachedUrl, audioUrlExpiresAt: cachedExpiresAt };
-            }
 
-            const file = sourceNode?.audioFile || input.audioFile;
-            if (!(file instanceof File)) {
-                throw new Error('The connected audio file is unavailable. Please select the audio file again.');
-            }
+            // 1. Audio: validate timestamp + live reachability; silently re-upload from local file if expired/dead
+            if (input.isAudio) {
+                const cachedUrl = sourceNode?.audioSrc || (/^https?:\/\//i.test(input.src) ? input.src : undefined);
+                const cachedExpiresAt = sourceNode?.audioUrlExpiresAt ?? input.audioUrlExpiresAt;
+                let cachedUrlAlive = false;
 
-            if (sourceNode) {
-                updateNodeData(sourceNode.id, {
-                    isUploadingAudio: true,
-                    audioUploadError: undefined,
-                });
-            }
+                if (isTemporaryAudioUrlUsable(cachedUrl, cachedExpiresAt)) {
+                    const probe = await probeRemoteMediaUrl(cachedUrl, 'audio');
+                    cachedUrlAlive = probe.alive || (!probe.definitive && !isTemporaryHostedUrl(cachedUrl));
+                }
 
-            let uploadPromise = uploadByFile.get(file);
-            if (!uploadPromise) {
-                uploadPromise = uploadAudioToTmpFiles(file).then(({ url, expiresAt }) => ({ url, expiresAt }));
-                uploadByFile.set(file, uploadPromise);
-            }
+                if (cachedUrlAlive && cachedUrl) {
+                    return { ...input, src: cachedUrl, audioUrlExpiresAt: cachedExpiresAt };
+                }
 
-            try {
-                const uploaded = await uploadPromise;
+                let localBlob: File | Blob | undefined = sourceNode?.audioFile || input.audioFile;
+                if (!(localBlob instanceof Blob)) {
+                    const inlineAudio = sourceNode?.audioSrc && (sourceNode.audioSrc.startsWith('data:audio/') || sourceNode.audioSrc.startsWith('blob:'))
+                        ? sourceNode.audioSrc
+                        : (input.src.startsWith('data:audio/') || input.src.startsWith('blob:') ? input.src : undefined);
+                    if (inlineAudio) {
+                        localBlob = await fetchUrlAsFile(inlineAudio, 'audio', sourceNode?.audioFileName || input.title || 'audio');
+                    }
+                }
+
+                if (!(localBlob instanceof Blob)) {
+                    throw new Error('The connected audio file is unavailable. Please select the audio file again.');
+                }
+
                 if (sourceNode) {
                     updateNodeData(sourceNode.id, {
-                        audioSrc: uploaded.url,
-                        audioUrlExpiresAt: uploaded.expiresAt,
-                        isUploadingAudio: false,
+                        isUploadingAudio: true,
                         audioUploadError: undefined,
                     });
                 }
-                return {
-                    ...input,
-                    src: uploaded.url,
-                    audioFile: file,
-                    audioUrlExpiresAt: uploaded.expiresAt,
-                };
-            } catch (error) {
-                if (sourceNode) {
-                    updateNodeData(sourceNode.id, {
-                        isUploadingAudio: false,
-                        audioUploadError: formatErrorMessage(error),
-                    });
+
+                const fallbackAudioName = sourceNode?.audioFileName || input.title || 'audio.mp3';
+                let uploadPromise = uploadAudioByBlob.get(localBlob);
+                if (!uploadPromise) {
+                    uploadPromise = uploadAudioToTmpFiles(localBlob, fallbackAudioName)
+                        .then(({ url, expiresAt }) => ({ url, expiresAt }));
+                    uploadAudioByBlob.set(localBlob, uploadPromise);
                 }
-                throw error;
+
+                try {
+                    const uploaded = await uploadPromise;
+                    if (sourceNode) {
+                        updateNodeData(sourceNode.id, {
+                            audioSrc: uploaded.url,
+                            audioUrlExpiresAt: uploaded.expiresAt,
+                            isUploadingAudio: false,
+                            audioUploadError: undefined,
+                        });
+                    }
+                    return {
+                        ...input,
+                        src: uploaded.url,
+                        audioFile: localBlob instanceof File ? localBlob : input.audioFile,
+                        audioUrlExpiresAt: uploaded.expiresAt,
+                    };
+                } catch (error) {
+                    if (sourceNode) {
+                        updateNodeData(sourceNode.id, {
+                            isUploadingAudio: false,
+                            audioUploadError: formatErrorMessage(error),
+                        });
+                    }
+                    throw error;
+                }
+            }
+
+            // 2. Video: check remote video liveness/expiry; silently re-upload to tmpfiles if expired/expiring/temp
+            if (input.isVideo) {
+                const rawSrc = String(input.src || '').trim();
+                if (!/^https?:\/\//i.test(rawSrc)) {
+                    return input;
+                }
+
+                const isTempHost = isTemporaryHostedUrl(rawSrc);
+                const signedExpiringSoon = isSignedUrlExpiredByQuery(rawSrc, 5 * 60 * 1000);
+                const probe = await probeRemoteMediaUrl(rawSrc, 'video');
+
+                if (probe.alive) {
+                    if (isPublicHttps443MediaUrl(rawSrc) && !signedExpiringSoon && !isTempHost) {
+                        return input;
+                    }
+                    // Still reachable right now, but temporary/non-443/expiring soon -> silently refresh via proxy + tmpfiles
+                    try {
+                        let uploadPromise = uploadVideoByKey.get(rawSrc);
+                        if (!uploadPromise) {
+                            uploadPromise = fetchUrlAsFile(rawSrc, 'video', sourceNode?.title || input.title || 'reference-video', true)
+                                .then((file) => uploadAudioToTmpFiles(file, file.name))
+                                .then(({ url, expiresAt }) => ({ url, expiresAt }));
+                            uploadVideoByKey.set(rawSrc, uploadPromise);
+                        }
+                        const uploaded = await uploadPromise;
+                        if (sourceNode && isTempHost) {
+                            updateNodeData(sourceNode.id, { videoSrc: uploaded.url });
+                        }
+                        return { ...input, src: uploaded.url };
+                    } catch {
+                        return input;
+                    }
+                }
+
+                if (probe.definitive || signedExpiringSoon || isTempHost) {
+                    const localVideoFallback = findLocalVideoFallback(sourceNode);
+                    if (localVideoFallback) {
+                        let uploadPromise = uploadVideoByKey.get(localVideoFallback);
+                        if (!uploadPromise) {
+                            uploadPromise = fetchUrlAsFile(localVideoFallback, 'video', sourceNode?.title || input.title || 'reference-video', false)
+                                .then((file) => uploadAudioToTmpFiles(file, file.name))
+                                .then(({ url, expiresAt }) => ({ url, expiresAt }));
+                            uploadVideoByKey.set(localVideoFallback, uploadPromise);
+                        }
+                        const uploaded = await uploadPromise;
+                        if (sourceNode && isTempHost) {
+                            updateNodeData(sourceNode.id, { videoSrc: uploaded.url });
+                        }
+                        return { ...input, src: uploaded.url };
+                    }
+                }
+
+                return input;
+            }
+
+            // 3. Image: check remote image liveness/expiry; silently re-upload local fallback to ImgBB if expired/dead
+            const rawImageSrc = String(input.src || '').trim();
+            if (!/^https?:\/\//i.test(rawImageSrc)) {
+                return input;
+            }
+
+            const isTempImage = isTemporaryHostedUrl(rawImageSrc);
+            const signedImageExpired = isSignedUrlExpiredByQuery(rawImageSrc);
+            const imageProbe = signedImageExpired
+                ? { alive: false, definitive: true }
+                : await probeRemoteMediaUrl(rawImageSrc, 'image');
+
+            const imageNeedsReupload =
+                signedImageExpired ||
+                (imageProbe.definitive && !imageProbe.alive) ||
+                (isTempImage && !imageProbe.alive);
+
+            if (!imageNeedsReupload) {
+                return input;
+            }
+
+            const localImageFallback = findLocalImageFallback(sourceNode, rawImageSrc);
+            if (!localImageFallback) {
+                return input;
+            }
+
+            let imageUploadPromise = uploadImageBySource.get(localImageFallback);
+            if (!imageUploadPromise) {
+                imageUploadPromise = uploadImageSourceToImgbb(localImageFallback);
+                uploadImageBySource.set(localImageFallback, imageUploadPromise);
+            }
+
+            try {
+                const freshUrl = await imageUploadPromise;
+                if (sourceNode) {
+                    updateNodeData(sourceNode.id, { originalImageSrc: freshUrl });
+                }
+                return { ...input, src: freshUrl };
+            } catch {
+                return input;
             }
         }));
     }, [updateNodeData]);
@@ -381,7 +480,7 @@ export const useNodeOperations = ({
         immediateOverrides?: Partial<NodeData>,
         options?: { silent?: boolean; throwOnError?: boolean }
     ): Promise<{ nodeId: string; results?: string[]; optimizedPrompt?: string } | undefined> => {
-        if (generatingNodeIdsRef.current.has(nodeId)) {
+        if (backgroundTaskManager.isNodeRunning(projectId, nodeId)) {
             if (options?.throwOnError) throw new Error(`Node ${nodeId} is already generating.`);
             return;
         }
@@ -393,123 +492,19 @@ export const useNodeOperations = ({
         }
 
         const effectiveNode: NodeData = { ...node, ...(immediateOverrides || {}) };
+        const inputs = getInputImages(effectiveNode.id);
 
-        generatingNodeIdsRef.current.add(nodeId);
-        updateNodeData(nodeId, immediateOverrides ? { ...immediateOverrides, isLoading: true } : { isLoading: true });
-        
-        const originalInputs = getInputImages(effectiveNode.id);
-        let inputs = originalInputs;
-
-        try {
-            if (effectiveNode.type === NodeType.TEXT_TO_VIDEO && inputs.some(input => input.isAudio)) {
-                inputs = await prepareVideoInputs(inputs);
-            }
-            const inputSrcs = inputs.filter(input => !input.isAudio).map(input => input.src);
-
-            if (effectiveNode.type === NodeType.CREATIVE_DESC) {
-                const res = await generateCreativeDescription(effectiveNode.prompt || '', effectiveNode.model === 'TEXT_TO_VIDEO' ? 'VIDEO' : 'IMAGE');
-                updateNodeData(nodeId, { optimizedPrompt: res, isLoading: false });
-                return { nodeId, optimizedPrompt: res };
-            } else {
-                let results: string[] = [];
-                if (effectiveNode.type === NodeType.TEXT_TO_IMAGE) {
-                    results = await generateImage(
-                        effectiveNode.prompt || '', effectiveNode.aspectRatio, effectiveNode.model, effectiveNode.resolution, effectiveNode.count || 1, inputSrcs, !!effectiveNode.promptOptimize, effectiveNode.quality
-                    );
-                } else if (effectiveNode.type === NodeType.TEXT_TO_VIDEO) {
-                    results = await generateVideo(
-                        effectiveNode.prompt || '',
-                        inputSrcs,
-                        inputs,
-                        effectiveNode.aspectRatio,
-                        effectiveNode.model,
-                        effectiveNode.resolution,
-                        effectiveNode.size,
-                        effectiveNode.duration,
-                        effectiveNode.count || 1,
-                        false,
-                        effectiveNode.activeToolbarItem === 'start_end',
-                        effectiveNode.activeToolbarItem === 'all_reference'
-                    );
-                }
-
-                if (results.length > 0) {
-                    if (effectiveNode.type === NodeType.TEXT_TO_IMAGE) {
-                        const originalResults = results;
-                        const displayResults = await Promise.all(
-                            originalResults.map((src) => createDisplayImageSrc(src))
-                        );
-                        const normalizedDisplayResults = displayResults.map((src, idx) => src || originalResults[idx]);
-                        const nextDisplayPrimary = normalizedDisplayResults[0];
-                        const nextOriginalPrimary = originalResults[0];
-
-                        setNodes(prev => prev.map(existingNode => {
-                            if (existingNode.id !== nodeId) return existingNode;
-
-                            const currentDisplayPrimary = existingNode.imageSrc;
-                            const currentOriginalPrimary = existingNode.originalImageSrc || existingNode.imageSrc;
-                            const existingOriginalArtifacts = existingNode.outputOriginalArtifacts || existingNode.outputArtifacts || [];
-
-                            const updates: Partial<NodeData> = {
-                                isLoading: false,
-                                imageSrc: nextDisplayPrimary,
-                                originalImageSrc: nextOriginalPrimary,
-                                outputArtifacts: mergeArtifacts(normalizedDisplayResults, existingNode.outputArtifacts || [], currentDisplayPrimary),
-                                outputOriginalArtifacts: mergeArtifacts(originalResults, existingOriginalArtifacts, currentOriginalPrimary),
-                            };
-
-                            return { ...existingNode, ...updates };
-                        }));
-                    } else {
-                        const nextPrimary = results[0];
-                        setNodes(prev => prev.map(existingNode => {
-                            if (existingNode.id !== nodeId) return existingNode;
-
-                            const currentPrimary = existingNode.videoSrc;
-                            const updates: Partial<NodeData> = {
-                                isLoading: false,
-                                outputArtifacts: mergeArtifacts(results, existingNode.outputArtifacts || [], currentPrimary),
-                            };
-
-                            updates.videoSrc = nextPrimary;
-                            return { ...existingNode, ...updates };
-                        }));
-                    }
-                    return { nodeId, results };
-                } else {
-                    throw new Error("No results returned");
-                }
-            }
-        } catch (e) {
-            console.error(e);
-            const errorMessage = formatErrorMessage(e);
-            reportLocalDevFailure({
-                event: 'generation_failed',
-                nodeId,
-                nodeType: effectiveNode.type,
-                model: effectiveNode.model,
-                aspectRatio: effectiveNode.aspectRatio,
-                resolution: effectiveNode.resolution,
-                duration: effectiveNode.duration,
-                activeToolbarItem: effectiveNode.activeToolbarItem,
-                inputCount: inputs.length,
-                inputKinds: inputs.map(input => (input.isAudio ? 'audio' : input.isVideo ? 'video' : 'image')),
-                errorMessage,
-                sd2Payload: (e as any)?.sd2Payload,
-                sd2CreateUrl: (e as any)?.sd2CreateUrl,
-                error: normalizeErrorForLocalLog(e),
-            });
-            if (!options?.silent) {
-                alert(`Generation Failed: ${errorMessage}`);
-            }
-            updateNodeData(nodeId, { isLoading: false });
-            if (options?.throwOnError) {
-                throw new Error(errorMessage);
-            }
-        } finally {
-            generatingNodeIdsRef.current.delete(nodeId);
-        }
-    }, [updateNodeData, getInputImages, prepareVideoInputs, setNodes]);
+        return await backgroundTaskManager.startNodeGeneration({
+            projectId,
+            nodeId,
+            effectiveNode,
+            immediateOverrides,
+            inputs,
+            prepareVideoInputs,
+            silent: options?.silent,
+            throwOnError: options?.throwOnError,
+        });
+    }, [projectId, getInputImages, prepareVideoInputs]);
 
     const handleMaximize = useCallback((
         nodeId: string,
